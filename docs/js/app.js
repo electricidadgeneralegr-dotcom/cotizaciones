@@ -258,8 +258,12 @@ function cotizacion(id) {
 function papel(c, v, p) {
   const caja = $('#papel');
   if (!p?.codigo) return;
-  if (/^Cargada del Registro/.test(v.contenido?.observaciones || '')) {
-    caja.innerHTML = '<p class="nota">El documento de esta cotización está en Google Drive.</p>';
+  // Las cotizaciones anteriores a la app abren su documento original. `version` evita que una versión nueva lo herede.
+  const o = v.contenido?.documentos;
+  if (o && o.version === v.numero) {
+    caja.innerHTML = `<div class="fila">${[['pdf', 'PDF'], ['word', 'Word']].filter(([k]) => /^[\w-]+$/.test(o[k] || '')).map(([k, t]) =>
+      `<a class="boton" href="https://drive.google.com/file/d/${o[k]}/view" target="_blank" rel="noopener">${t}</a>`).join('')}</div>
+      <p class="nota">Es el documento original y se abre desde Google Drive.</p>`;
     return;
   }
   const prueba = new File([''], 'x.pdf', { type: 'application/pdf' });

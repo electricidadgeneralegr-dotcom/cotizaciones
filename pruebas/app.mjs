@@ -68,9 +68,16 @@ await actualizar(T.p); await T.p.goBack(); await T.p.getByText('Aprobó').waitFo
 const [baja] = await Promise.all([T.p.waitForEvent('download'), T.p.click('[data-d=pdf]')]);
 if (process.env.FOTOS) await baja.saveAs(`${process.env.FOTOS}/general.pdf`);
 assert.equal(await T.p.locator('[data-estado]').count(), 0);
-await T.p.click('text=Hacer versión nueva'); await T.p.locator('#ev').waitFor();
+sql(`update versiones set contenido = contenido || '{"documentos":{"version":1,"pdf":"abc-1_","word":"def"}}' where numero=1`);
+const deDrive = T.p.locator('#papel a');
+await T.p.evaluate(async () => (await import('./js/datos.js')).sincronizar()); await deDrive.first().waitFor();
+assert.deepEqual(await deDrive.evaluateAll(x => x.map(a => a.textContent + ' ' + a.href)), ['PDF https://drive.google.com/file/d/abc-1_/view', 'Word https://drive.google.com/file/d/def/view']);
+await foto(T.p, '12-documentos-drive');
+await T.p.click('text=Hacer versión nueva'); await T.p.locator('#ev').waitFor(); await T.p.locator('[data-d=word]').waitFor();
+assert.equal(await deDrive.count(), 0, 'la versión nueva no hereda los documentos de la anterior');
 assert.equal(sql("select string_agg(numero||estado,',' order by numero) from versiones"), '1aprobada,2borrador');
 paso('versión nueva a partir de la aprobada; el técnico no ve los botones de estado');
+paso('una cotización anterior a la app abre su documento de Drive');
 
 // 3. Conflicto: dos personas cambian el mismo borrador
 await alDia(T.p); await actualizar(G.p);
