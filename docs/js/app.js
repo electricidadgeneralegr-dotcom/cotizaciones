@@ -1,5 +1,6 @@
 import { $, $$, esc, Q, num, red, fecha, hoy, uuid, plano, totalVersion, avisar, preguntar, campo, area, lista } from './util.js';
 import * as D from './datos.js';
+import { armar, aPdf, aWord, descargar } from './documento.js';
 import { pantallaSolar, resumenSolar, detalleSolar } from './pantalla-solar.js';
 
 const { estado } = D;
@@ -241,7 +242,7 @@ function cotizacion(id) {
   vista.innerHTML = `<a class="volver" href="#/proyecto/${c.proyecto_id}">‹ ${esc(cliente(p))} · ${esc(p?.nombre || '')}</a>
     <h1>${esc(codigoCot(c))}</h1><p class="sub">${esc(c.titulo)}</p><div class="chips">${chipCot(c)}</div>
     ${c.estado === 'Rechazado' && c.motivo_rechazo ? `<p class="nota">Motivo: ${esc(c.motivo_rechazo)}</p>` : ''}
-    <div id="acciones" class="fila"></div>
+    <div id="acciones" class="fila"></div><div id="papel"></div>
     ${vs.length > 1 ? lista('version', 'Versión', vs.map(x => [x.id, `${nombreVersion(x)} · ${VERSION[x.estado]} · ${Q(x.total)}`]), v.id)
       : `<h2>${nombreVersion(v)} ${chip(VERSION[v.estado])}</h2>`}
     ${v.estado === 'devuelta' && v.comentario_revision ? `<p class="nota alerta"><b>Gerencia pide:</b> ${esc(v.comentario_revision)}</p>` : ''}
@@ -250,6 +251,37 @@ function cotizacion(id) {
   if (sel) sel.onchange = async () => { await editor?.guardarYa?.(); elegida[id] = sel.value; dibujar(); };
   if (abierta) editarVersion(c, v); else verVersion(c, v);
   accionesEstado(c, v, vs);
+  if (!v.nueva) papel(c, v, p);
+}
+
+// Botones para sacar la cotización en papel membretado
+function papel(c, v, p) {
+  const caja = $('#papel');
+  if (!p?.codigo) return;
+  if (/^Cargada del Registro/.test(v.contenido?.observaciones || '')) {
+    caja.innerHTML = '<p class="nota">El documento de esta cotización está en Google Drive.</p>';
+    return;
+  }
+  const prueba = new File([''], 'x.pdf', { type: 'application/pdf' });
+  caja.innerHTML = `<div class="fila"><button data-d="pdf">PDF</button><button data-d="word">Word</button>
+    ${navigator.canShare?.({ files: [prueba] }) ? '<button data-d="compartir">Compartir PDF</button>' : ''}</div>
+    ${v.estado === 'aprobada' ? '' : '<p class="nota">Sin aprobar sale marcada como borrador.</p>'}`;
+  caja.onclick = async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    b.disabled = true;
+    try {
+      await editor?.guardarYa?.();
+      const empresa = D.todo('empresa')[0]?.datos;
+      if (!empresa) throw new Error('Faltan los datos del membrete. Actualiza la app con internet.');
+      const x = D.uno('versiones', v.id), doc = armar({ codigo: codigoCot(c), version: x, cliente: cliente(p), contacto: p.contacto || D.uno('clientes', p.cliente_id)?.contacto,
+        titulo: c.titulo, partidas: partidas(v.id), firma: D.uno('usuarios', x.firma_id), empresa, parametros: D.uno('listas_precios', x.lista_precios_id)?.parametros });
+      const archivo = await (b.dataset.d === 'word' ? aWord : aPdf)(doc);
+      if (b.dataset.d === 'compartir') await navigator.share({ files: [archivo], title: doc.nombre }).catch(x => { if (x.name !== 'AbortError') throw x; });
+      else { descargar(archivo); avisar('Descargada'); }
+    } catch (x) { avisar(x.message, true); }
+    b.disabled = false;
+  };
 }
 
 const SIGUIENTE = {

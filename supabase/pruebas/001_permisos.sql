@@ -17,6 +17,7 @@ insert into auth.users values
  ('00000000-0000-0000-0000-000000000002','t@x','{"nombre":"Tecnico"}'),
  ('00000000-0000-0000-0000-000000000003','x@x','{"nivel":"gerencia","activo":true}');
 select pg_temp.ok((select count(*)=3 from usuarios where not activo and nivel='tecnico'),'cuenta nueva entra inactiva y como técnico');
+insert into empresa (datos) values ('{}');
 update usuarios set activo=true, nivel='gerencia' where correo='g@x';
 update usuarios set activo=true where correo='t@x';
 
@@ -59,6 +60,7 @@ select pg_temp.entrar('G');
 insert into costos_partida values('50000000-0000-0000-0000-000000000001',80,25);
 update versiones set estado='devuelta', comentario_revision='Falta detalle';
 select pg_temp.entrar('T');
+select pg_temp.nada($$update empresa set datos='{}'$$,'técnico no cambia el membrete');
 select pg_temp.ok((select count(*)=0 from costos_partida),'técnico no ve costos');
 select pg_temp.ok((select count(*)=0 from historial where tabla='costos_partida'),'el historial no le muestra costos');
 update partidas set precio_unitario=60 where descripcion='B';
@@ -111,7 +113,7 @@ select pg_temp.falla($$delete from proyectos$$,'nadie borra proyectos');
 with u as (update clientes set nombre='N' where rev=99 returning 1) select pg_temp.ok((select count(*)=0 from u),'una copia vieja no pisa la nueva');
 reset role;
 select pg_temp.entrar('');
-select pg_temp.ok((select bool_and(relrowsecurity) and count(*)=16 from pg_class where relnamespace='public'::regnamespace and relkind='r'),'16 tablas, todas con RLS');
+select pg_temp.ok((select bool_and(relrowsecurity) and count(*)=17 from pg_class where relnamespace='public'::regnamespace and relkind='r'),'17 tablas, todas con RLS');
 update usuarios set activo=false where correo='t@x';
 set role authenticated; select pg_temp.entrar('T');
 select pg_temp.ok((select count(*)=0 from proyectos),'usuario desactivado pierde el acceso de inmediato');

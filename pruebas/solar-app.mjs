@@ -1,10 +1,13 @@
 // Recorre el cálculo solar: técnico sin internet, partidas, costos de gerencia y aprobación.
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { URL0, sql, nav, errores, telefono, foto, alDia, actualizar, paso } from './comun.mjs';
 
 // Lista de costos inventada, publicada con 25 % de ganancia
 const { precios } = JSON.parse(readFileSync(new URL('./solar-casos.json', import.meta.url)));
+sql(`insert into empresa (datos) values ('${JSON.stringify({ nombre: 'Empresa de Prueba (EDP)', giro: ['RESIDENCIAL, COMERCIAL,', 'INDUSTRIAL, MANTENIMIENTO,', 'ASESORÍA Y CONSTRUCCIÓN', 'DE LÍNEAS'],
+  direccion: 'Calle 1, lote 10, Col. Ejemplo, zona 0, Ciudad de Prueba.', telefonos: '0000-0000 / 1111-1111', correos: 'uno@prueba.gt · dos@prueba.gt', nit: '000000-0' })}')`);
 const T = await telefono('t@prueba.gt'), G = await telefono('g@prueba.gt');
 await T.p.goto(URL0 + '#/nuevo');
 await T.p.fill('[name=c_nombre]', 'Casa Solar'); await T.p.fill('[name=nombre]', 'Paneles en techo'); await T.p.selectOption('[name=tipo]', 'solar');
@@ -60,5 +63,26 @@ assert.ok(!/costo/i.test(await T.p.locator('#vista').innerText()));
 const local = await T.p.evaluate(() => new Promise(ok => { const r = indexedDB.open('egr'); r.onsuccess = () => { const q = r.result.transaction('tablas').objectStore('tablas').getAll(); q.onsuccess = () => ok(JSON.stringify(q.result)); }; }));
 assert.ok(!/costo|margen/.test(local), 'nada de costos en el teléfono del técnico');
 paso('aprobada: el técnico ve el sistema y ningún costo');
+
+// Documentos, sin internet y a la primera
+await T.ctx.setOffline(true);
+const bajar = async (p, boton) => {
+  const [d] = await Promise.all([p.waitForEvent('download'), p.click(`[data-d=${boton}]`)]);
+  const ruta = `${process.env.FOTOS || tmpdir()}/${d.suggestedFilename()}`;
+  await d.saveAs(ruta);
+  return [d.suggestedFilename(), readFileSync(ruta)];
+};
+const cod = `EGR-${new Date().getFullYear()}-001`;
+let [nombre, bytes] = await bajar(T.p, 'pdf');
+assert.equal(nombre, `Cotizacion ${cod} v1.pdf`); assert.equal(bytes.subarray(0, 5).toString(), '%PDF-'); assert.ok(bytes.length > 20000);
+[nombre, bytes] = await bajar(T.p, 'word');
+assert.equal(nombre, `Cotizacion ${cod} v1.docx`); assert.equal(bytes.subarray(0, 2).toString(), 'PK');
+await T.ctx.setOffline(false); await alDia(T.p);
+await T.p.click('text=Hacer versión nueva'); await T.p.locator('#ev').waitFor();
+await T.p.fill('[name=plazo_entrega]', '10 días hábiles'); await T.p.selectOption('[name=iva]', 'se_suma');
+await T.p.fill('[name=observaciones]', Array.from({ length: 14 }, (_, i) => `**Nota ${i + 1}:** ≤ 3 % de caída; se coordina con el cliente el horario de trabajo en el área y el corte de energía necesario.`).join('\n'));
+[nombre] = await bajar(T.p, 'pdf'); assert.equal(nombre, `Cotizacion ${cod} v2 BORRADOR.pdf`);
+await bajar(T.p, 'word');
+paso('PDF y Word con membrete, sin internet; sin aprobar salen como borrador');
 assert.deepEqual(errores, []);
 await nav.close();

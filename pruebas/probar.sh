@@ -13,7 +13,7 @@ for base in permisos app solar; do
   $P -c "create database $base"
   for f in supabase/pruebas/000_entorno_local.sql supabase/migrations/*.sql; do $P -d $base -f "$f"; done
 done
-$P -d permisos -f supabase/pruebas/001_permisos.sql 2>&1 | sed 's/.*NOTICE:  //' | grep -v '^$' > "$D/permisos"
+$P -d permisos -f supabase/pruebas/001_permisos.sql 2>&1 | sed 's/.*NOTICE:  //' | grep -v '^$' > "$D/permisos" || { cat "$D/permisos"; exit 1; }
 echo "Permisos: $(grep -c '^ok' "$D/permisos") correctos"
 node pruebas/solar.mjs
 export PGRST_DB_SCHEMAS=public PGRST_DB_ANON_ROLE=anon PGRST_JWT_SECRET=clave-de-prueba-local-de-32-caracteres-o-mas PGRST_LOG_LEVEL=crit

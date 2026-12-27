@@ -30,6 +30,9 @@ const BASE = {
     largo: 2.382,
     ancho: 1.134,
     peso: 33,
+    tec: 'N-type i-TOPCon, bifacial doble vidrio',
+    eff: 23.3,
+    link: 'https://www-cdn.trinasolar.com/wwwstorage/sites/3/DT-M-0113-G-EN_A_Datasheet_Vertex_NEG19RC.70_2025_A.pdf',
     cVoc: -0.24,
     cVmp: -0.3,
   },
@@ -803,7 +806,7 @@ export function calcular(s, c) {
   const invNom = modelo
     ? `Inversor de red ${modelo[0]} ${modelo[2]}`
     : 'Inversor ' + (tipo === 'ongrid' ? 'de red' : tipo === 'hibrido' ? 'híbrido' : 'off-grid');
-  const L = [['Paneles solares ' + (P.modelo || ''), `${Nf} × ${P.wp} Wp`, Nf * pz.panelU, Nf, 'panel']];
+  const L = [['Paneles solares ' + (P.modelo || ''), `${Nf} × ${P.wp} Wp`, Nf * pz.panelU, Nf, 'u']];
   if (!invEx) L.push([invNom, `${f(pinv, 1)} kW` + (modelo ? ` · ${modelo[4]} MPPT` : ''), modelo ? num(modelo[6]) : pinv * invP]);
   if (bat)
     L.push([
@@ -939,3 +942,14 @@ export function calcular(s, c) {
     notes,
   };
 }
+
+// ---------- Datos de fabricante para la cotización ----------
+export const fichaPanel = parametros => mezclar(BASE.panel, parametros?.panel);
+// Por serie; una entrada con el modelo exacto corrige a la de su serie.
+export const FICHAS = {
+  'XS G3': { vmax: 600, mppt: '40–450 V (0.7–2 kW), 40–550 V (2.5–3.3 kW)', eff: '97.6 %', ip: 'IP66', peso: '4.6 kg', link: 'https://en.goodwe.com/xs-g3' },
+  'DNS G4': { vmax: 600, mppt: '40–560 V', eff: '98.1 %', ip: 'IP66', peso: '9.2 kg', link: 'https://solarproof.com.au/datasheets/inverter_datasheet_GW_DNS-G4_Datasheet-EN.pdf' },
+  'MS G4': { vmax: 600, mppt: '40–560 V', eff: '97.8–97.9 %', ip: 'IP66', peso: '16 kg', link: 'https://shop.krannich-solar.com/en-au/product-downloads/6665048/GW10K-MS-G40/Datasheet-EN.pdf' },
+  // La ficha del fabricante no trae el modelo de 8 kW: no se afirma su eficiencia ni su peso.
+  'GW8K-MS-G40': { eff: '', peso: '', link: '' },
+};
