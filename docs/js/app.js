@@ -1,5 +1,6 @@
-import { $, $$, esc, Q, num, red, fecha, hoy, uuid, plano, totalVersion, avisar, preguntar } from './util.js';
+import { $, $$, esc, Q, num, red, fecha, hoy, uuid, plano, totalVersion, avisar, preguntar, campo, area, lista } from './util.js';
 import * as D from './datos.js';
+import { pantallaSolar, resumenSolar, detalleSolar } from './pantalla-solar.js';
 
 const { estado } = D;
 const vista = $('#vista');
@@ -7,6 +8,7 @@ const esGerencia = () => estado.perfil?.nivel === 'gerencia';
 const ESTADOS = ['Por cotizar', 'Cotizado', 'Enviado', 'Aprobado', 'En ejecución', 'Finalizado', 'Rechazado', 'Histórico'];
 const IVA = { no_aplica: 'No lleva IVA', incluido: 'IVA incluido', se_suma: 'Se suma IVA (12 %)' };
 const VERSION = { borrador: 'Borrador', en_revision: 'En revisión', devuelta: 'Devuelta', aprobada: 'Aprobada' };
+const TIPOS = [['general', 'General'], ['solar', 'Sistema solar']];
 const PAGO = '60 % anticipo, 40 % contra entrega';
 
 // ---------- Consultas ----------
@@ -36,10 +38,6 @@ const nombreVersion = v => v.numero ? `Versión ${v.numero}` : 'Versión nueva';
 // ---------- Piezas ----------
 const chip = (t, k = t) => `<span class="chip c-${plano(k).replace(/[^a-z]+/g, '-')}">${esc(t)}</span>`;
 const chipCot = c => chip(c.estado) + (vencida(c) ? chip('Vencida') : '') + (c._local || D.pendientesDe(c.id) ? chip('Por subir') : '');
-const campo = (n, t, v = '', extra = '') => `<label>${esc(t)}<input name="${n}" value="${esc(v)}" ${extra}></label>`;
-const area = (n, t, v = '', extra = '') => `<label>${esc(t)}<textarea name="${n}" rows="3" ${extra}>${esc(v)}</textarea></label>`;
-const lista = (n, t, ops, v) => `<label>${esc(t)}<select name="${n}">${ops.map(([k, x]) =>
-  `<option value="${esc(k)}"${String(k) === String(v ?? '') ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
 const personas = v => [['', 'Sin asignar'], ...D.todo('usuarios').filter(u => u.activo || u.id === v).map(u => [u.id, u.nombre])];
 const vacio = t => `<p class="vacio">${esc(t)}</p>`;
 const tarjetaCot = c => {
@@ -51,7 +49,7 @@ const tarjetaCot = c => {
 
 // ---------- Pantallas ----------
 const RUTAS = {
-  '': inicio, proyectos, nuevo, proyecto, editar, cotizacion, panel, pendientes, cuenta,
+  '': inicio, proyectos, nuevo, proyecto, editar, cotizacion, solar, panel, pendientes, cuenta,
 };
 let editor = null;
 
@@ -68,7 +66,7 @@ function marco(ruta) {
   $('#barra').hidden = $('#menu').hidden = false;
   pintarBarra();
   const m = [['', 'Inicio'], ['proyectos', 'Proyectos'], ...(esGerencia() ? [['panel', 'Panel']] : []), ['cuenta', 'Cuenta']];
-  const activa = ['proyecto', 'cotizacion', 'nuevo', 'editar'].includes(ruta) ? 'proyectos' : ruta;
+  const activa = ['proyecto', 'cotizacion', 'solar', 'nuevo', 'editar'].includes(ruta) ? 'proyectos' : ruta;
   $('#menu').innerHTML = m.map(([r, t]) => `<a href="#/${r}"${r === activa ? ' aria-current="page"' : ''}>${t}</a>`).join('');
 }
 function pintarBarra() {
@@ -157,6 +155,7 @@ function nuevo() {
   vista.innerHTML = `<h1>Nuevo proyecto</h1><form>
     <label>Cliente<select name="c_id"><option value="">Cliente nuevo…</option>${cs.map(c => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('')}</select></label>
     <fieldset id="cn"><legend>Cliente nuevo</legend>${camposCliente()}</fieldset>${camposProyecto()}
+    ${lista('tipo', 'Tipo de cotización', TIPOS, 'general')}
     <button class="pri">Crear y cotizar</button></form>`;
   const f = $('form', vista);
   if (cs.length) f.c_id.value = cs[0].id;
@@ -167,9 +166,9 @@ function nuevo() {
     $('button.pri', f).disabled = true;
     const { id: _, ...datosCliente } = leer(f, 'c_');
     const cid = f.c_id.value || await D.crear('clientes', datosCliente);
-    const d = leer(f);
+    const { tipo, ...d } = leer(f);
     const pid = await D.crear('proyectos', { ...d, cliente_id: cid });
-    location.replace(`#/cotizacion/${await D.crear('cotizaciones', { proyecto_id: pid, titulo: d.nombre })}`);
+    location.replace(`#/cotizacion/${await D.crear('cotizaciones', { proyecto_id: pid, titulo: d.nombre, tipo })}`);
   };
 }
 
@@ -186,11 +185,12 @@ function proyecto(id) {
     ${dato('Lugar', esc(p.lugar || c.direccion))}${dato('Responsable', esc(usuario(p.responsable_id)))}
     ${dato('Drive', drive)}${dato('Descripción', esc(p.descripcion))}</dl>
     <h2>Cotizaciones</h2>${cotizaciones(id).map(tarjetaCot).join('')}
-    <form class="fila" id="otra"><input name="titulo" aria-label="Título de otra cotización" placeholder="Otra cotización de este proyecto" required><button>Agregar</button></form>`;
+    <form class="fila" id="otra"><input name="titulo" aria-label="Título de otra cotización" placeholder="Otra cotización de este proyecto" required>
+      <select name="tipo" aria-label="Tipo de cotización">${TIPOS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select><button>Agregar</button></form>`;
   $('#otra').onsubmit = async e => {
     e.preventDefault();
     $('button', e.target).disabled = true;
-    location.hash = `#/cotizacion/${await D.crear('cotizaciones', { proyecto_id: id, titulo: e.target.titulo.value.trim() })}`;
+    location.hash = `#/cotizacion/${await D.crear('cotizaciones', { proyecto_id: id, titulo: e.target.titulo.value.trim(), tipo: e.target.tipo.value })}`;
   };
 }
 
@@ -212,13 +212,32 @@ function editar(id) {
 
 // ---------- Cotización ----------
 let elegida = {};
+const versionNueva = () => ({ id: uuid(), estado: 'borrador', numero: null, rev: null, nueva: true });
+const sePuedeEditar = v => ['borrador', 'devuelta'].includes(v.estado) || (v.estado === 'en_revision' && esGerencia());
+const conCostos = v => partidas(v.id).map(p => ({ ...p, ...D.uno('costos_partida', p.id) }));
+// Resumen del cálculo dentro de la cotización; avisa si las partidas ya no salen de él.
+function cajaSolar(c, v, total, abierta) {
+  if (c.tipo !== 'solar') return '';
+  const r = v.calculo_solar?.resultado;
+  return `<div class="tarjeta"><h3>Sistema solar</h3>${r ? resumenSolar(r, total) : '<p>Llena el cálculo y las partidas se arman solas.</p>'}
+    ${r && total > 0 && Math.abs(total - r.total) > 1 ? `<p class="nota">El cálculo da ${Q(r.total)} y la cotización ${Q(total)}: alguna partida cambió después.</p>` : ''}
+    ${abierta ? `<a class="boton${r ? '' : ' pri'}" href="#/solar/${c.id}">${r ? 'Abrir el cálculo' : 'Hacer el cálculo'}</a>` : detalleSolar(r)}</div>`;
+}
+function solar(id) {
+  const c = D.uno('cotizaciones', id), vs = versiones(id), v = vs.find(x => x.id === elegida[id]) || vs[0] || versionNueva();
+  if (!c || c.tipo !== 'solar' || !sePuedeEditar(v)) return cotizacion(id);
+  editor = pantallaSolar(vista, { c, v, partidas: conCostos(v), titulo: codigoCot(c), gerencia: esGerencia(),
+    datosNuevos: { contenido: {}, iva: 'incluido', materiales_incluidos: true, forma_pago: PAGO, plazo_entrega: null, validez_dias: 15,
+      firma_id: D.uno('proyectos', c.proyecto_id)?.responsable_id ?? null },
+    alTerminar: () => { location.hash = `#/cotizacion/${id}`; } });
+}
 function cotizacion(id) {
   const c = D.uno('cotizaciones', id);
   if (!c) { vista.innerHTML = vacio('No se encontró la cotización.'); return; }
   const p = D.uno('proyectos', c.proyecto_id), vs = versiones(id);
   let v = vs.find(x => x.id === elegida[id]) || vs[0];
-  if (!v) v = { id: uuid(), estado: 'borrador', numero: null, rev: null, nueva: true };
-  const abierta = ['borrador', 'devuelta'].includes(v.estado) || (v.estado === 'en_revision' && esGerencia());
+  if (!v) v = versionNueva();
+  const abierta = sePuedeEditar(v);
   vista.innerHTML = `<a class="volver" href="#/proyecto/${c.proyecto_id}">‹ ${esc(cliente(p))} · ${esc(p?.nombre || '')}</a>
     <h1>${esc(codigoCot(c))}</h1><p class="sub">${esc(c.titulo)}</p><div class="chips">${chipCot(c)}</div>
     ${c.estado === 'Rechazado' && c.motivo_rechazo ? `<p class="nota">Motivo: ${esc(c.motivo_rechazo)}</p>` : ''}
@@ -229,7 +248,7 @@ function cotizacion(id) {
     <div id="cuerpo"></div>`;
   const sel = $('[name=version]', vista);
   if (sel) sel.onchange = async () => { await editor?.guardarYa?.(); elegida[id] = sel.value; dibujar(); };
-  if (abierta) editarVersion(c, v); else verVersion(v);
+  if (abierta) editarVersion(c, v); else verVersion(c, v);
   accionesEstado(c, v, vs);
 }
 
@@ -278,7 +297,7 @@ function resumenCostos(ps) {
   const costo = con.reduce((a, p) => a + red(p.cantidad * p.costo_unitario), 0);
   const venta = con.reduce((a, p) => a + red(p.cantidad * p.precio_unitario), 0);
   return `<div class="entre"><span>Costo${con.length < ps.length ? ` (${con.length} de ${ps.length} partidas)` : ''}</span><span>${Q(costo)}</span></div>
-    <div class="entre"><span>Ganancia sobre costo, sin IVA</span><span>${Q(venta - costo)}${costo ? ` · ${red((venta / costo - 1) * 100, 1)} %` : ''}</span></div>`;
+    <div class="entre"><span>Ganancia</span><span>${Q(venta - costo)}${costo ? ` · ${red((venta / costo - 1) * 100, 1)} %` : ''}</span></div>`;
 }
 function totales(ps, iva) {
   const sub = red(ps.reduce((a, p) => a + red(p.cantidad * p.precio_unitario), 0)), t = totalVersion(ps, iva);
@@ -287,12 +306,12 @@ function totales(ps, iva) {
     <div class="entre total"><span>Total${iva === 'incluido' ? ' con IVA' : ''}</span><span>${Q(t)}</span></div>`;
 }
 
-function verVersion(v) {
-  const c = v.contenido || {}, ps = partidas(v.id).map(p => ({ ...p, ...D.uno('costos_partida', p.id) }));
+function verVersion(cot, v) {
+  const c = v.contenido || {}, ps = conCostos(v);
   const parrafo = (t, x) => x ? `<h3>${t}</h3><p class="texto">${esc(x)}</p>` : '';
-  $('#cuerpo').innerHTML = `${v.estado === 'en_revision' ? '<p class="nota">Gerencia la está revisando. Mientras tanto no se puede editar.</p>' : ''}
+  $('#cuerpo').innerHTML = `${v.estado === 'en_revision' ? '<p class="nota">Gerencia la está revisando. Mientras tanto no se puede editar.</p>' : ''}${cajaSolar(cot, v, Number(v.total), false)}
     ${parrafo('Objetivo', c.objetivo)}${parrafo('Alcance', c.alcance)}
-    <h3>Partidas</h3>${ps.map(p => `<div class="linea"><div class="entre"><b>${esc(p.descripcion)}</b><span>${Q(red(p.cantidad * p.precio_unitario))}</span></div>
+    <h3>Partidas</h3>${ps.map(p => `<div class="linea"><div class="entre"><b>${esc(p.descripcion)}</b><span>${Q(red(p.cantidad * p.precio_unitario))}</span></div>${p.detalle ? `<small>${esc(p.detalle)}</small><br>` : ''}
       <small>${esc(`${Number(p.cantidad)} ${p.unidad || ''}`.trim())} × ${Q(p.precio_unitario)}${p.costo_unitario != null ? ` · costo ${Q(p.costo_unitario)}` : ''}</small></div>`).join('')}
     <div class="totales">${totales(ps, v.iva)}</div>
     <dl><dt>IVA</dt><dd>${IVA[v.iva]}</dd><dt>Materiales</dt><dd>${v.materiales_incluidos ? 'Incluidos' : 'No incluidos'}</dd>
@@ -304,13 +323,13 @@ function verVersion(v) {
 
 function editarVersion(c, v) {
   const x = v.contenido || {};
-  const ps = partidas(v.id).map(p => ({ ...p, ...D.uno('costos_partida', p.id) }));
+  const ps = conCostos(v);
   if (!ps.length) ps.push({ id: uuid(), descripcion: '', cantidad: 1, unidad: '', precio_unitario: 0 });
   const ger = esGerencia();
-  $('#cuerpo').innerHTML = `<form id="ev">
+  $('#cuerpo').innerHTML = `${cajaSolar(c, v, totalVersion(ps, v.iva), true)}<form id="ev">
     ${area('objetivo', 'Objetivo', x.objetivo)}${area('alcance', 'Alcance (una actividad por línea)', x.alcance, 'rows="5"')}
     <h3>Partidas</h3><div id="ps"></div><button type="button" id="mas">+ Agregar partida</button>
-    ${lista('iva', 'IVA', Object.entries(IVA), v.iva || 'no_aplica')}<div class="totales" id="tot"></div>
+    ${lista('iva', 'IVA', Object.entries(IVA), v.iva || (c.tipo === 'solar' ? 'incluido' : 'no_aplica'))}<div class="totales" id="tot"></div>
     <label class="marca-check"><input type="checkbox" name="materiales_incluidos"${v.materiales_incluidos ? ' checked' : ''}> Los materiales van incluidos</label>
     ${campo('forma_pago', 'Forma de pago', v.nueva ? PAGO : v.forma_pago)}
     ${campo('plazo_entrega', 'Tiempo de entrega', v.plazo_entrega)}
@@ -324,7 +343,7 @@ function editarVersion(c, v) {
   const f = $('#ev');
   const pintar = () => {
     $('#ps').innerHTML = ps.map((p, i) => `<fieldset class="partida" data-i="${i}"><legend>Partida ${i + 1}</legend>
-      <label>Descripción<textarea data-p="descripcion" rows="2">${esc(p.descripcion)}</textarea></label>
+      <label>Descripción<textarea data-p="descripcion" rows="2">${esc(p.descripcion)}</textarea></label>${p.detalle ? `<small>${esc(p.detalle)}</small>` : ''}
       <div class="tres"><label>Cantidad<input data-p="cantidad" inputmode="decimal" value="${esc(Number(p.cantidad))}"></label>
       <label>Unidad<input data-p="unidad" value="${esc(p.unidad)}"></label>
       <label>Precio unitario<input data-p="precio_unitario" inputmode="decimal" value="${esc(Number(p.precio_unitario))}"></label></div>

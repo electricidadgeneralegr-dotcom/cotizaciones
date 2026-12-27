@@ -8,8 +8,8 @@ import { uuid, totalVersion } from './util.js';
 
 export const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_CLAVE);
 
-const TABLAS = ['usuarios', 'clientes', 'proyectos', 'cotizaciones', 'versiones', 'partidas'];
-const TABLAS_GERENCIA = ['costos_partida'];
+const TABLAS = ['usuarios', 'clientes', 'proyectos', 'cotizaciones', 'versiones', 'partidas', 'listas_precios'];
+const TABLAS_GERENCIA = ['costos_partida', 'listas_costos'];
 const TODAS = [...TABLAS, ...TABLAS_GERENCIA];
 const clave = t => t === 'costos_partida' ? 'partida_id' : 'id';
 

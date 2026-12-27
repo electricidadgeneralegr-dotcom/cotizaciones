@@ -49,3 +49,9 @@ export function preguntar({ titulo, texto = '', campo, botones }) {
     d.showModal();
   });
 }
+
+// ---------- Campos de formulario ----------
+export const campo = (n, t, v = '', extra = '') => `<label>${esc(t)}<input name="${n}" value="${esc(v)}" ${extra}></label>`;
+export const area = (n, t, v = '', extra = '') => `<label>${esc(t)}<textarea name="${n}" rows="3" ${extra}>${esc(v)}</textarea></label>`;
+export const lista = (n, t, ops, v) => `<label>${esc(t)}<select name="${n}">${ops.map(([k, x]) =>
+  `<option value="${esc(k)}"${String(k) === String(v ?? '') ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
