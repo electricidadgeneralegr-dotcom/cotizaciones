@@ -1,0 +1,38 @@
+// Servidor de prueba: sirve docs/, imita la entrada de Supabase y pasa /rest/v1 a PostgREST.
+// La app se carga sin cambios, salvo config.js, que apunta aquí.
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { createHmac } from 'node:crypto';
+import { extname, join, normalize } from 'node:path';
+const [, , PUERTO = '8090', PGRST = '3055'] = process.argv;
+const SECRETO = 'clave-de-prueba-local-de-32-caracteres-o-mas';
+const USUARIOS = { 'g@prueba.gt': '00000000-0000-0000-0000-000000000001', 't@prueba.gt': '00000000-0000-0000-0000-000000000002' };
+const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+const token = sub => {
+  const c = b64({ alg: 'HS256', typ: 'JWT' }) + '.' + b64({ sub, role: 'authenticated', aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+  return c + '.' + createHmac('sha256', SECRETO).update(c).digest('base64url');
+};
+http.createServer(async (q, r) => {
+  const url = new URL(q.url, 'http://x');
+  const trozos = []; for await (const t of q) trozos.push(t);
+  const cuerpo = Buffer.concat(trozos);
+  const json = (s, o) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
+  if (url.pathname === '/auth/v1/token') {
+    const d = JSON.parse(cuerpo), correo = d.email || String(d.refresh_token).slice(2), id = USUARIOS[correo];
+    if (!id || (d.password !== undefined && d.password !== 'prueba')) return json(400, { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'x' });
+    return json(200, { access_token: token(id), token_type: 'bearer', expires_in: 3600, refresh_token: 'r-' + correo,
+      user: { id, email: correo, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' } });
+  }
+  if (url.pathname.startsWith('/auth/')) return json(200, {});
+  if (url.pathname.startsWith('/rest/v1')) {
+    const { host, connection, ...h } = q.headers;
+    if (h.authorization === 'Bearer clave') delete h.authorization;
+    const s = http.request({ port: PGRST, path: q.url.replace('/rest/v1', ''), method: q.method, headers: h }, x => { r.writeHead(x.statusCode, x.headers); x.pipe(r); });
+    s.on('error', () => json(502, {})); return s.end(cuerpo);
+  }
+  const f = normalize(url.pathname === '/' ? '/index.html' : url.pathname);
+  if (f === '/js/config.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end(`export const SUPABASE_URL = 'http://localhost:${PUERTO}';\nexport const SUPABASE_CLAVE = 'clave';`); }
+  try { const b = await readFile(join(import.meta.dirname, '../docs', f)); r.writeHead(200, { 'content-type': TIPOS[extname(f)] || 'application/octet-stream' }); r.end(b); }
+  catch { r.writeHead(404); r.end(); }
+}).listen(+PUERTO);
