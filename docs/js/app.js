@@ -1,7 +1,8 @@
 import { $, $$, esc, Q, num, red, fecha, hoy, uuid, plano, totalVersion, avisar, preguntar, campo, area, lista } from './util.js';
 import * as D from './datos.js';
-import { armar, aPdf, aWord, descargar } from './documento.js';
+import { armar, armarInforme, aPdf, aWord, descargar } from './documento.js';
 import { pantallaSolar, resumenSolar, detalleSolar } from './pantalla-solar.js';
+import { editarInforme, verInforme, soltarFotos, informeNuevo, nombreInforme, versionDe, periodo, hallazgosDe } from './pantalla-informe.js';
 
 const { estado } = D;
 const vista = $('#vista');
@@ -48,14 +49,22 @@ const tarjetaCot = c => {
     <div>${esc([cliente(p), c.titulo].filter(Boolean).join(' · '))}</div><div class="chips">${chipCot(c)}</div></a>`;
 };
 
+const informes = pid => D.todo('informes').filter(i => i.proyecto_id === pid).sort((a, b) => (a.numero ?? 1e9) - (b.numero ?? 1e9) || (a.creado_en > b.creado_en ? 1 : -1));
+const tarjetaInf = i => {
+  const p = D.uno('proyectos', i.proyecto_id), n = i.contenido?.fotos?.length || 0, falta = i._local || D.cola.some(o => o.datos?.informe_id === i.id);
+  return `<a class="tarjeta" href="#/informe/${i.id}"><b>${esc(nombreInforme(i))}</b>
+    <div>${esc([codigo(p), cliente(p), periodo(i)].filter(Boolean).join(' · '))}</div><div class="chips">${chip(i.estado === 'final' ? 'Cerrado' : 'Borrador')}
+    ${i.fecha_entrega ? chip(`Entregado ${fecha(i.fecha_entrega)}`, 'aprobado') : ''}${n ? chip(n === 1 ? '1 foto' : `${n} fotos`, '') : ''}${falta ? chip('Por subir') : ''}</div></a>`;
+};
+
 // ---------- Pantallas ----------
 const RUTAS = {
-  '': inicio, proyectos, nuevo, proyecto, editar, cotizacion, solar, panel, pendientes, cuenta,
+  '': inicio, proyectos, nuevo, proyecto, editar, cotizacion, solar, informe, panel, pendientes, cuenta,
 };
 let editor = null;
 
 function dibujar() {
-  editor = null;
+  editor = null; soltarFotos();
   if (!estado.perfil) return entrada();
   const [ruta = '', id] = location.hash.replace(/^#\//, '').split('/');
   marco(ruta);
@@ -67,7 +76,7 @@ function marco(ruta) {
   $('#barra').hidden = $('#menu').hidden = false;
   pintarBarra();
   const m = [['', 'Inicio'], ['proyectos', 'Proyectos'], ...(esGerencia() ? [['panel', 'Panel']] : []), ['cuenta', 'Cuenta']];
-  const activa = ['proyecto', 'cotizacion', 'solar', 'nuevo', 'editar'].includes(ruta) ? 'proyectos' : ruta;
+  const activa = ['proyecto', 'cotizacion', 'solar', 'informe', 'nuevo', 'editar'].includes(ruta) ? 'proyectos' : ruta;
   $('#menu').innerHTML = m.map(([r, t]) => `<a href="#/${r}"${r === activa ? ' aria-current="page"' : ''}>${t}</a>`).join('');
 }
 function pintarBarra() {
@@ -105,12 +114,13 @@ async function entrarCon(f) {
 function inicio() {
   const dev = D.todo('versiones').filter(v => v.estado === 'devuelta'
     && !versiones(v.cotizacion_id).some(x => x.estado === 'aprobada' && x.numero > v.numero));
+  const abiertos = D.todo('informes').filter(i => i.estado === 'borrador').sort((a, b) => (b.creado_en > a.creado_en ? 1 : -1)).slice(0, 4);
   const rev = esGerencia() ? D.todo('versiones').filter(v => v.estado === 'en_revision') : [];
   const rec = D.todo('cotizaciones').sort((a, b) => ((b.actualizado_en || b.creado_en) > (a.actualizado_en || a.creado_en) ? 1 : -1)).slice(0, 6);
   const grupo = (t, vs) => vs.length ? `<h2>${t}</h2>${vs.map(v => D.uno('cotizaciones', v.cotizacion_id)).filter(Boolean).map(tarjetaCot).join('')}` : '';
   vista.innerHTML = `<h1>Hola, ${esc(estado.perfil.nombre.split(' ')[0])}</h1>
     <a class="boton pri" href="#/nuevo">+ Nuevo proyecto</a>
-    ${grupo('Por revisar', rev)}${grupo('Devueltas para corregir', dev)}
+    ${grupo('Por revisar', rev)}${grupo('Devueltas para corregir', dev)}${abiertos.length ? `<h2>Informes sin cerrar</h2>${abiertos.map(tarjetaInf).join('')}` : ''}
     <h2>Recientes</h2>${rec.map(tarjetaCot).join('') || vacio('Todavía no hay proyectos.')}`;
 }
 
@@ -187,7 +197,12 @@ function proyecto(id) {
     ${dato('Drive', drive)}${dato('Descripción', esc(p.descripcion))}</dl>
     <h2>Cotizaciones</h2>${cotizaciones(id).map(tarjetaCot).join('')}
     <form class="fila" id="otra"><input name="titulo" aria-label="Título de otra cotización" placeholder="Otra cotización de este proyecto" required>
-      <select name="tipo" aria-label="Tipo de cotización">${TIPOS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select><button>Agregar</button></form>`;
+      <select name="tipo" aria-label="Tipo de cotización">${TIPOS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select><button>Agregar</button></form>
+    <h2>Informes técnicos</h2>${informes(id).map(tarjetaInf).join('')}<button id="inf">+ Nuevo informe</button>`;
+  $('#inf').onclick = async e => {
+    e.target.disabled = true;
+    location.hash = `#/informe/${await crearInforme(id, informeNuevo(p, p.responsable_id ?? estado.perfil.id), [])}`;
+  };
   $('#otra').onsubmit = async e => {
     e.preventDefault();
     $('button', e.target).disabled = true;
@@ -254,6 +269,57 @@ function cotizacion(id) {
   if (!v.nueva) papel(c, v, p);
 }
 
+// ---------- Informe técnico ----------
+async function crearInforme(proyecto, datos, hallazgos) {
+  const id = uuid();
+  await D.guardarInforme({ id, proyecto, rev: null, datos, hallazgos });
+  return id;
+}
+function informe(id) {
+  const i = D.uno('informes', id), p = D.uno('proyectos', i?.proyecto_id);
+  if (!i) { vista.innerHTML = vacio('No se encontró el informe.'); return; }
+  const cerrado = i.estado === 'final', todos = informes(i.proyecto_id);
+  const ultima = !todos.some(x => x.contenido?.raiz === (i.contenido?.raiz || i.id) && versionDe(x) > versionDe(i));
+  vista.innerHTML = `<a class="volver" href="#/proyecto/${i.proyecto_id}">‹ ${esc(cliente(p))} · ${esc(p?.nombre || '')}</a>
+    <h1>Informe ${esc(codigo(p))}</h1><p class="sub">${esc(nombreInforme(i))}</p><div class="chips">${chip(cerrado ? 'Cerrado' : 'Borrador')}
+    ${i.fecha_entrega ? chip(`Entregado ${fecha(i.fecha_entrega)}`, 'aprobado') : ''}</div>
+    <div id="acciones" class="fila">${cerrado && !i.fecha_entrega ? '<button data-a="entregar">Marcar entregado</button>' : ''}${cerrado && ultima ? '<button data-a="version">Hacer versión nueva</button>' : ''}</div>
+    <div id="papel"></div><div id="cuerpo"></div>`;
+  const cotizar = async h => {
+    const c = await D.crear('cotizaciones', { proyecto_id: i.proyecto_id, titulo: [h.accion || h.descripcion, h.equipo].filter(Boolean).join(' · ').slice(0, 160), tipo: 'general' });
+    await D.cambiar('hallazgos', h.id, { cotizacion_id: c }, { informe: i.id });
+    location.hash = `#/cotizacion/${c}`;
+  };
+  if (cerrado) verInforme($('#cuerpo'), i, { cotizar, codigoDe: codigoCot });
+  else editor = editarInforme($('#cuerpo'), i, { personas, cotizar, codigoDe: codigoCot, cerrar: async (b, ed) => {
+    const r = await preguntar({ titulo: '¿Cerrar el informe?', texto: 'Queda listo para entregar y ya no se edita. Para corregirlo después se hace una versión nueva.',
+      botones: [{ valor: '', texto: 'Cancelar' }, { valor: 'si', texto: 'Cerrar informe', clase: 'pri' }] });
+    if (!r) return;
+    enLinea(b, async () => {
+      await ed.guardarYa();
+      await D.sincronizar();
+      if (!estado.enLinea) throw new Error('Esto necesita internet.');
+      if (D.pendientesDe(id) || D.cola.some(o => o.datos?.informe_id === id)) throw new Error('Todavía hay cambios o fotos sin subir. Toca el aviso de arriba.');
+      await D.accionEnLinea(sb => sb.from('informes').update({ estado: 'final' }).eq('id', id).eq('rev', ed.rev).select());
+    }, 'Informe cerrado');
+  } });
+  $('#acciones').onclick = async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.a === 'entregar') return enLinea(b, () => D.accionEnLinea(sb => sb.from('informes').update({ fecha_entrega: hoy() }).eq('id', id).eq('rev', i.rev).select()), 'Marcado como entregado');
+    b.disabled = true;
+    location.hash = `#/informe/${await crearInforme(i.proyecto_id, { titulo: i.titulo, fecha_inicio: i.fecha_inicio, fecha_fin: i.fecha_fin, firma_id: i.firma_id,
+      contenido: { ...i.contenido, raiz: i.contenido?.raiz || i.id, version: versionDe(i) + 1 } },
+      hallazgosDe(id).map(({ orden, equipo, descripcion, accion, prioridad }) => ({ id: uuid(), orden, equipo, descripcion, accion, prioridad })))}`;
+  };
+  if (!p?.codigo) return;
+  botonesPapel(cerrado ? '' : 'Sin cerrar sale marcado como borrador.', empresa => {
+    const x = D.uno('informes', id), raices = todos.filter(y => !y.contenido?.raiz).map(y => y.id);
+    return armarInforme({ codigo: codigo(p), informe: x, orden: raices.indexOf(x.contenido?.raiz || id) + 1, version: versionDe(x), cliente: cliente(p), lugar: p.lugar,
+      hallazgos: hallazgosDe(id), firma: D.uno('usuarios', x.firma_id), empresa });
+  });
+}
+
 // Botones para sacar la cotización en papel membretado
 function papel(c, v, p) {
   const caja = $('#papel');
@@ -266,10 +332,18 @@ function papel(c, v, p) {
       <p class="nota">Es el documento original y se abre desde Google Drive.</p>`;
     return;
   }
+  botonesPapel(v.estado === 'aprobada' ? '' : 'Sin aprobar sale marcada como borrador.', empresa => {
+    const x = D.uno('versiones', v.id);
+    return armar({ codigo: codigoCot(c), version: x, cliente: cliente(p), contacto: p.contacto || D.uno('clientes', p.cliente_id)?.contacto,
+      titulo: c.titulo, partidas: partidas(v.id), firma: D.uno('usuarios', x.firma_id), empresa, parametros: D.uno('listas_precios', x.lista_precios_id)?.parametros });
+  });
+}
+function botonesPapel(nota, armarlo) {
+  const caja = $('#papel');
   const prueba = new File([''], 'x.pdf', { type: 'application/pdf' });
   caja.innerHTML = `<div class="fila"><button data-d="pdf">PDF</button><button data-d="word">Word</button>
     ${navigator.canShare?.({ files: [prueba] }) ? '<button data-d="compartir">Compartir PDF</button>' : ''}</div>
-    ${v.estado === 'aprobada' ? '' : '<p class="nota">Sin aprobar sale marcada como borrador.</p>'}`;
+    ${nota ? `<p class="nota">${nota}</p>` : ''}`;
   caja.onclick = async e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -278,8 +352,7 @@ function papel(c, v, p) {
       await editor?.guardarYa?.();
       const empresa = D.todo('empresa')[0]?.datos;
       if (!empresa) throw new Error('Faltan los datos del membrete. Actualiza la app con internet.');
-      const x = D.uno('versiones', v.id), doc = armar({ codigo: codigoCot(c), version: x, cliente: cliente(p), contacto: p.contacto || D.uno('clientes', p.cliente_id)?.contacto,
-        titulo: c.titulo, partidas: partidas(v.id), firma: D.uno('usuarios', x.firma_id), empresa, parametros: D.uno('listas_precios', x.lista_precios_id)?.parametros });
+      const doc = await armarlo(empresa);
       const archivo = await (b.dataset.d === 'word' ? aWord : aPdf)(doc);
       if (b.dataset.d === 'compartir') await navigator.share({ files: [archivo], title: doc.nombre }).catch(x => { if (x.name !== 'AbortError') throw x; });
       else { descargar(archivo); avisar('Descargada'); }
@@ -512,8 +585,9 @@ function panel() {
 function pendientes() {
   const nombre = o => {
     if (o.tipo === 'version') { const c = D.uno('cotizaciones', o.cotizacion); return `Cotización ${c ? codigoCot(c) + ' · ' + c.titulo : ''}`; }
+    if (o.tabla === 'archivos') return o.tipo === 'quitar' ? 'Quitar una foto' : `Foto de ${D.uno('informes', o.datos.informe_id)?.titulo || 'un informe'}`;
     const x = D.uno(o.tabla, o.id) || o.datos;
-    return `${{ clientes: 'Cliente', proyectos: 'Proyecto', cotizaciones: 'Cotización' }[o.tabla]} ${x.nombre || x.titulo || ''}`;
+    return `${{ clientes: 'Cliente', proyectos: 'Proyecto', cotizaciones: 'Cotización', informes: 'Informe', hallazgos: 'Cotización de un hallazgo' }[o.tabla]} ${x.nombre || x.titulo || ''}`;
   };
   vista.innerHTML = `<h1>Cambios por subir</h1>
     <p class="nota">${estado.ultima ? `Última actualización: ${esc(new Date(estado.ultima).toLocaleString('es-GT', { dateStyle: 'short', timeStyle: 'short' }))}` : ''}
@@ -522,9 +596,10 @@ function pendientes() {
     <button id="ya">Subir y actualizar ahora</button>
     ${D.cola.map((o, i) => `<div class="tarjeta"><b>${esc(nombre(o))}</b>
       ${o.conflicto ? `<p>Otra persona la cambió antes de que subiera la tuya. ${o.tipo === 'version'
-        ? `La de arriba: ${Q(o.conflicto.total)}, ${VERSION[o.conflicto.estado].toLowerCase()}. La tuya: ${Q(totalVersion(o.partidas, o.datos.iva))}.` : ''} ¿Cuál se queda?</p>
-        <div class="fila">${o.tipo !== 'version' || ['borrador', 'devuelta'].includes(o.conflicto.estado) ? `<button data-h="mia" data-i="${i}">La mía</button>` : ''}
-        ${o.tipo === 'version' ? `<button data-h="version" data-i="${i}">Las dos: la mía como versión nueva</button>` : ''}
+        ? `La de arriba: ${Q(o.conflicto.total)}, ${VERSION[o.conflicto.estado].toLowerCase()}. La tuya: ${Q(totalVersion(o.partidas, o.datos.iva))}.`
+        : o.tipo === 'informe' && o.conflicto.estado === 'final' ? 'La de arriba ya está cerrada.' : ''} ¿Cuál se queda?</p>
+        <div class="fila">${!['version', 'informe'].includes(o.tipo) || ['borrador', 'devuelta'].includes(o.conflicto.estado) ? `<button data-h="mia" data-i="${i}">La mía</button>` : ''}
+        ${['version', 'informe'].includes(o.tipo) ? `<button data-h="version" data-i="${i}">Las dos: la mía como ${o.tipo === 'informe' ? 'otro informe' : 'versión nueva'}</button>` : ''}
         <button data-h="otra" data-i="${i}">La de arriba</button></div>`
       : o.error ? `<p class="error">${esc(o.error)}</p><div class="fila"><button data-h="otra-vez" data-i="${i}">Reintentar</button>
         <button data-h="quitar" data-i="${i}">Descartar mi cambio</button></div>` : '<p>Esperando internet.</p>'}</div>`).join('')

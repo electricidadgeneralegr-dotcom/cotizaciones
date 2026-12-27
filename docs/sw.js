@@ -2,7 +2,7 @@
 // Al publicar cambios, sube el número de VERSION.
 const VERSION = 'egr-4';
 const ARCHIVOS = ['./', 'index.html', 'estilo.css', 'manifest.webmanifest',
-  'js/app.js', 'js/datos.js', 'js/util.js', 'js/solar.js', 'js/pantalla-solar.js', 'js/documento.js', 'vendor/jspdf-4.2.1.js', 'vendor/docx-9.21.0.js', 'img/membrete.png', 'js/config.js', 'vendor/supabase-2.121.0.js',
+  'js/app.js', 'js/datos.js', 'js/util.js', 'js/solar.js', 'js/pantalla-solar.js', 'js/pantalla-informe.js', 'js/documento.js', 'vendor/jspdf-4.2.1.js', 'vendor/docx-9.21.0.js', 'img/membrete.png', 'js/config.js', 'vendor/supabase-2.121.0.js',
   'img/logo.png', 'img/icono-180.png', 'img/icono-192.png', 'img/icono-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(

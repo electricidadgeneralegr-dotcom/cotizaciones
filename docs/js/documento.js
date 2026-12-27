@@ -1,6 +1,8 @@
 // Arma la cotización en papel membretado y la entrega en PDF o en Word.
 // `armar` produce una sola lista de bloques; `aPdf` y `aWord` la dibujan igual.
 import { Q, red, hoy } from './util.js';
+import { verFoto } from './datos.js';
+import { reducir } from './pantalla-informe.js';
 import { TIPO_N, TECHO_N, FICHAS, fichaPanel } from './solar.js';
 
 const AZUL = [31, 56, 100], CELESTE = [220, 230, 241];
@@ -67,6 +69,67 @@ export function armar(d) {
   return { bloques: b, borrador: v.estado !== 'aprobada', empresa: d.empresa, nombre: `Cotizacion ${d.codigo} v${v.numero || 1}${v.estado === 'aprobada' ? '' : ' BORRADOR'}` };
 }
 
+// d: { codigo, informe, orden, version, cliente, lugar, hallazgos, firma, empresa }
+export async function armarInforme(d) {
+  const i = d.informe, c = i.contenido || {}, b = [], final = i.estado === 'final';
+  let seccion = 0, sub = 0;
+  const titulo = t => { sub = 0; b.push({ t: 'titulo', texto: `${++seccion}. ${t}` }); };
+  const subtitulo = t => b.push({ t: 'subtitulo', texto: `${seccion}.${++sub} ${t}` });
+  const p = (texto, x = {}) => b.push({ t: 'parrafo', texto, justificar: true, ...x });
+  const parrafos = (t, x) => { if (lineas(x).length) { titulo(t); lineas(x).forEach(y => p(y)); } };
+  const ini = i.fecha_inicio, fin = i.fecha_fin && i.fecha_fin !== ini ? i.fecha_fin : null;
+  b.push({ t: 'portada', texto: 'INFORME TÉCNICO', bajo: i.titulo });
+  b.push({ t: 'datos', fondo: true, filas: [['Proyecto', d.codigo], ['Cliente', d.cliente], d.lugar && ['Lugar', d.lugar], c.servicio && ['Tipo de servicio', c.servicio],
+    c.equipos && ['Equipos intervenidos', c.equipos], ini && ['Fecha del servicio', fin ? `Del ${fechaLarga(ini)} al ${fechaLarga(fin)}` : fechaLarga(ini)],
+    ['Fecha del informe', fechaLarga(i.fecha_entrega || (final && i.actualizado_en ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date(i.actualizado_en)) : hoy()))],
+    d.version > 1 && ['Versión', String(d.version)], ['Elaborado por', d.empresa.nombre]].filter(Boolean) });
+  parrafos('Objetivo', c.objetivo);
+  if (lineas(c.actividades).length) {
+    titulo('Actividades realizadas');
+    let items = [];
+    const soltar = () => { if (items.length) b.push({ t: 'lista', items }); items = []; };
+    for (const x of lineas(c.actividades)) if (/:$/.test(x)) { soltar(); subtitulo(x.slice(0, -1)); } else items.push(x);
+    soltar();
+  }
+  if (c.mediciones?.length) {
+    titulo('Mediciones');
+    b.push({ t: 'tabla', texto: true, anchos: [0.42, 0.33, 0.25], cabeza: ['Equipo o punto', 'Medición', 'Lectura'], filas: c.mediciones.map(m => [m.punto || '', m.medida || '', m.valor || '']), totales: [] });
+  }
+  if (lineas(c.resultados).length || d.hallazgos.length) {
+    titulo(d.hallazgos.length && !lineas(c.resultados).length ? 'Hallazgos' : 'Resultados');
+    lineas(c.resultados).forEach(x => p(x));
+    if (d.hallazgos.length) {
+      const pr = d.hallazgos.some(h => h.prioridad);
+      b.push({ t: 'tabla', texto: true, anchos: pr ? [0.07, 0.22, 0.29, 0.28, 0.14] : [0.08, 0.26, 0.34, 0.32], cabeza: ['No.', 'Equipo', 'Hallazgo', 'Acción recomendada', ...(pr ? ['Prioridad'] : [])],
+        filas: d.hallazgos.map((h, k) => [String(k + 1), h.equipo || '', h.descripcion, h.accion || '', ...(pr ? [{ alta: 'Alta', media: 'Media', baja: 'Baja' }[h.prioridad] || ''] : [])]), totales: [] });
+    }
+  }
+  if (lineas(c.recomendaciones).length) { titulo('Recomendaciones'); b.push({ t: 'lista', items: lineas(c.recomendaciones) }); }
+  parrafos('Conclusión', c.conclusion);
+  b.push({ t: 'firma', nombre: d.firma?.nombre || '', cargo: d.firma?.cargo || '', empresa: d.empresa.nombre });
+  if (c.fotos?.length) {
+    b.push({ t: 'salto' });
+    titulo('Registro fotográfico');
+    const grupos = new Map();
+    for (const f of c.fotos) { const g = (f.grupo || '').trim(); grupos.set(g, [...(grupos.get(g) || []), f]); }
+    let k = 0;
+    for (const [g, fotos] of grupos) {
+      if (grupos.size > 1 || g) subtitulo(g || 'Otras fotos');
+      const items = [];
+      for (const f of fotos) {
+        const blob = await verFoto(f.id).catch(() => null);
+        if (!blob) throw new Error('Faltan fotos en este teléfono. Conéctate a internet e intenta otra vez.');
+        const x = await reducir(blob, 1000, 0.75);
+        const pie = (f.pie || '').trim();
+        items.push({ datos: new Uint8Array(await x.blob.arrayBuffer()), ancho: x.ancho, alto: x.alto, pie: `Foto ${++k}.${pie ? ` ${pie}${/[.!?]$/.test(pie) ? '' : '.'}` : ''}` });
+      }
+      b.push({ t: 'fotos', items });
+    }
+  }
+  return { bloques: b, borrador: !final, marca: 'BORRADOR', empresa: d.empresa,
+    nombre: `Informe tecnico ${d.codigo}${d.orden > 1 ? ` No. ${d.orden}` : ''} v${d.version}${final ? '' : ' BORRADOR'}` };
+}
+
 function datosSistema(r, total) {
   const ahorro = !r.modoBat && r.tipo !== 'offgrid' && r.ahorro > 0;
   return [
@@ -117,6 +180,9 @@ const ANCHO = HOJA.der - HOJA.izq, PT = 0.3528;
 const latino = t => String(t).replace(/≈\s*/g, 'aprox. ').replace(/[−‑]/g, '-').replace(/≤/g, 'hasta').replace(/≥/g, 'desde')
   .replace(/[^\n\u0020-\u007e\u00a0-\u00ff–—‘’“”•…€]/g, '');
 
+// Cada foto cabe en 70 × 58 mm sin deformarse.
+const medidaFoto = x => { const k = Math.min(70 / x.ancho, 58 / x.alto); return [x.ancho * k, x.alto * k]; };
+
 export async function aPdf(doc) {
   await cargar('vendor/jspdf-4.2.1.js');
   const logo = await membrete();
@@ -166,7 +232,7 @@ export async function aPdf(doc) {
       y += alto;
     });
   }
-  function fila(celdas, anchos, { tam = 11, negrita = false, fondo, color, alineado = [] } = {}) {
+  function fila(celdas, anchos, { tam = 11, negrita = false, fondo, fondos = [], color, alineado = [] } = {}) {
     const m = 1.8, xs = anchos.map((_, i) => HOJA.izq + anchos.slice(0, i).reduce((a, b) => a + b, 0) * ANCHO);
     const textos = celdas.map((c, i) => partir(negrita ? `**${c}**` : c, anchos[i] * ANCHO - 2 * m, tam));
     const alto = Math.max(1, ...textos.map(t => t.length)) * tam * PT * 1.17 + 2.4;
@@ -175,7 +241,8 @@ export async function aPdf(doc) {
     celdas.forEach((_, i) => {
       const w = anchos[i] * ANCHO;
       pdf.setDrawColor(130); pdf.setLineWidth(0.2);
-      if (fondo) { pdf.setFillColor(...fondo); pdf.rect(xs[i], y0, w, alto, 'FD'); } else pdf.rect(xs[i], y0, w, alto);
+      const relleno = fondos[i] || fondo;
+      if (relleno) { pdf.setFillColor(...relleno); pdf.rect(xs[i], y0, w, alto, 'FD'); } else pdf.rect(xs[i], y0, w, alto);
       y = y0 + 1.2;
       escribir(textos[i], xs[i] + m, w - 2 * m, tam, { alinear: alineado[i], color, saltar: false });
     });
@@ -186,7 +253,7 @@ export async function aPdf(doc) {
     if (b.t === 'parrafo') { escribir(partir(b.texto, ANCHO, 11), HOJA.izq, ANCHO, 11, b); y += b.junto ? 0.5 : 3; }
     if (b.t === 'titulo' || b.t === 'subtitulo') {
       const sig = doc.bloques[i + 1];
-      caber(sig?.t === 'tabla' ? 32 : 20); y += 1.5;
+      caber(sig?.t === 'fotos' ? 75 : sig?.t === 'subtitulo' ? 28 + (doc.bloques[i + 2]?.t === 'fotos' ? 55 : 0) : sig?.t === 'tabla' ? 32 : 20); y += 1.5;
       escribir(partir(`**${b.texto}**`, ANCHO, b.t === 'titulo' ? 12 : 11), HOJA.izq, ANCHO, b.t === 'titulo' ? 12 : 11, { color: AZUL }); y += 1.5;
     }
     if (b.t === 'lista') {
@@ -198,21 +265,45 @@ export async function aPdf(doc) {
       }
       y += 1.8;
     }
-    if (b.t === 'datos') { b.filas.forEach(f => fila([`**${f[0]}**`, f[1]], [0.38, 0.62], { tam: 10.5 })); y += 4; }
+    if (b.t === 'datos') { b.filas.forEach(f => fila([`**${f[0]}**`, f[1]], b.fondo ? [0.29, 0.71] : [0.38, 0.62], { tam: 10.5, fondos: b.fondo ? [CELESTE] : [] })); y += 4; }
     if (b.t === 'tabla') {
-      const der = b.cabeza.map((_, k) => k ? 'right' : undefined);
-      fila(b.cabeza, b.anchos, { negrita: true, fondo: AZUL, color: [255, 255, 255], alineado: b.cabeza.map(() => 'center') });
-
-      b.filas.forEach(f => fila(f, b.anchos, { alineado: der }));
+      const der = b.cabeza.map((_, k) => k && !b.texto ? 'right' : undefined);
+      const cabeza = () => fila(b.cabeza, b.anchos, { negrita: true, fondo: AZUL, color: [255, 255, 255], alineado: b.cabeza.map(() => 'center') });
+      cabeza();
+      b.filas.forEach(f => {
+        const alto = Math.max(...f.map((t, k) => partir(t, b.anchos[k] * ANCHO - 3.6, 11).length)) * 11 * PT * 1.17 + 2.4;
+        if (y + alto > HOJA.abajo) { pagina(); cabeza(); }
+        fila(f, b.anchos, { alineado: der });
+      });
       const ult = b.anchos.at(-1);
       caber(b.totales.length * 7);
       b.totales.forEach((f, k) => fila(f, [1 - ult, ult], { negrita: k === b.totales.length - 1, fondo: k === b.totales.length - 1 ? CELESTE : undefined, alineado: ['right', 'right'] }));
       y += 4;
     }
     if (b.t === 'enlace') { caber(6); fuente(10, false, [5, 99, 193]); pdf.textWithLink(b.texto, HOJA.izq, y + 3, { url: b.url }); y += 8; }
+    if (b.t === 'portada') {
+      escribir(partir(`**${b.texto}**`, ANCHO, 16), HOJA.izq, ANCHO, 16, { alinear: 'center', color: AZUL }); y += 1;
+      escribir(partir(`**${b.bajo}**`, ANCHO, 12), HOJA.izq, ANCHO, 12, { alinear: 'center' }); y += 4;
+    }
+    if (b.t === 'fotos') {
+      const w = ANCHO / 2;
+      for (let k = 0; k < b.items.length; k += 2) {
+        const par = b.items.slice(k, k + 2), pies = par.map(x => partir(x.pie, w - 6, 10));
+        const alto = Math.max(...par.map(x => medidaFoto(x)[1])), altoPie = Math.max(...pies.map(x => x.length)) * 10 * PT * 1.17;
+        caber(alto + altoPie + 6);
+        const y0 = y;
+        par.forEach((x, j) => {
+          const [fw, fh] = medidaFoto(x), x0 = HOJA.izq + j * w;
+          pdf.addImage(x.datos, 'JPEG', x0 + (w - fw) / 2, y0 + alto - fh, fw, fh, undefined, 'FAST');
+          y = y0 + alto + 1.5;
+          escribir(pies[j], x0 + 3, w - 6, 10, { alinear: 'center', saltar: false });
+        });
+        y = y0 + alto + altoPie + 6;
+      }
+    }
     if (b.t === 'firma') {
-      caber(46); escribir(partir(b.despedida, ANCHO, 11), HOJA.izq, ANCHO, 11); y += 1;
-      escribir(partir('Atentamente,', ANCHO, 11), HOJA.izq, ANCHO, 11); y += 16;
+      if (b.despedida) { caber(46); escribir(partir(b.despedida, ANCHO, 11), HOJA.izq, ANCHO, 11); y += 1; escribir(partir('Atentamente,', ANCHO, 11), HOJA.izq, ANCHO, 11); } else caber(38);
+      y += 16;
       pdf.setDrawColor(0); pdf.setLineWidth(0.25); pdf.line(HOJA.ancho / 2 - 30, y, HOJA.ancho / 2 + 30, y); y += 1;
       for (const t of [b.nombre && `**${b.nombre}**`, b.cargo, b.empresa].filter(Boolean)) escribir(partir(t, ANCHO, 11), HOJA.izq, ANCHO, 11, { alinear: 'center' });
     }
@@ -224,7 +315,7 @@ export async function aPdf(doc) {
     pdf.setPage(k);
     pdf.addImage(logo, 'PNG', 6.7, 4.2, 114.7, 45.2, 'logo', 'FAST');
     fuente(14); e.giro.forEach((t, j) => pdf.text(latino(t), 163, 23 + j * 6, { align: 'center' }));
-    if (doc.borrador) { fuente(12, true, [179, 38, 30]); pdf.text('BORRADOR SIN APROBAR', 163, 51, { align: 'center' }); }
+    if (doc.borrador) { fuente(12, true, [179, 38, 30]); pdf.text(doc.marca || 'BORRADOR SIN APROBAR', 163, 51, { align: 'center' }); }
     pdf.setDrawColor(0); pdf.setLineWidth(0.35); pdf.line(HOJA.izq, 252.5, HOJA.der, 252.5);
     fuente(10); pdf.text(latino(`${e.direccion} Teléfonos: ${e.telefonos}`), HOJA.ancho / 2, 257, { align: 'center' });
     pdf.text(latino(`E-mail: ${e.correos}`), HOJA.ancho / 2, 261.2, { align: 'center' });
@@ -253,21 +344,32 @@ export async function aWord(doc) {
     if (b.t === 'titulo' || b.t === 'subtitulo') return [parrafo(`**${b.texto}**`, { heading: b.t === 'titulo' ? D.HeadingLevel.HEADING_1 : D.HeadingLevel.HEADING_2, keepNext: true, spacing: { before: 120, after: 80 } }, { size: b.t === 'titulo' ? 24 : 22, color: hex(AZUL) })];
     if (b.t === 'lista') return b.items.map(x => parrafo(x, { numbering: { reference: 'puntos', level: 0 }, alignment: A.JUSTIFIED, spacing: { after: 60 } }));
     if (b.t === 'datos') {
-      const w = [Math.round(UTIL * 0.38), UTIL - Math.round(UTIL * 0.38)];
-      return [tabla(w, b.filas.map(f => new D.TableRow({ cantSplit: true, children: [celda(f[0], w[0], { negrita: true, tam: 21 }), celda(f[1], w[1], { tam: 21 })] }))), aire()];
+      const uno = Math.round(UTIL * (b.fondo ? 0.29 : 0.38)), w = [uno, UTIL - uno];
+      return [tabla(w, b.filas.map(f => new D.TableRow({ cantSplit: true, children: [celda(f[0], w[0], { negrita: true, tam: 21, fondo: b.fondo && CELESTE }), celda(f[1], w[1], { tam: 21 })] }))), aire()];
     }
     if (b.t === 'tabla') {
       const w = b.anchos.map(x => Math.round(x * UTIL));
       w[0] += UTIL - w.reduce((a, x) => a + x, 0);
       return [tabla(w, [
         new D.TableRow({ tableHeader: true, cantSplit: true, children: b.cabeza.map((t, i) => celda(t, w[i], { alinear: A.CENTER, fondo: AZUL, color: [255, 255, 255], negrita: true })) }),
-        ...b.filas.map(f => new D.TableRow({ cantSplit: true, children: f.map((t, i) => celda(t, w[i], { alinear: i ? A.RIGHT : A.LEFT })) })),
+        ...b.filas.map(f => new D.TableRow({ cantSplit: true, children: f.map((t, i) => celda(t, w[i], { alinear: i && !b.texto ? A.RIGHT : A.LEFT })) })),
         ...b.totales.map(([t, m], i) => { const x = i === b.totales.length - 1 ? { negrita: true, fondo: CELESTE } : {};
           return new D.TableRow({ cantSplit: true, children: [celda(t, UTIL - w.at(-1), { alinear: A.RIGHT, span: w.length - 1, ...x }), celda(m, w.at(-1), { alinear: A.RIGHT, ...x })] }); }),
       ]), aire()];
     }
     if (b.t === 'enlace') return [new D.Paragraph({ spacing: { after: 160 }, children: [new D.ExternalHyperlink({ link: b.url, children: letras(b.texto, { size: 20, color: '0563C1', underline: {} }) })] })];
-    if (b.t === 'firma') return [parrafo(b.despedida, { keepNext: true, spacing: { before: 120, after: 20 } }), parrafo('Atentamente,', { keepNext: true, spacing: { after: 700 } }), parrafo('_______________________________', { alignment: A.CENTER, keepNext: true, spacing: { after: 0 } }),
+    if (b.t === 'portada') return [parrafo(`**${b.texto}**`, { alignment: A.CENTER, spacing: { after: 60 } }, { size: 32, color: hex(AZUL) }), parrafo(`**${b.bajo}**`, { alignment: A.CENTER, spacing: { after: 200 } }, { size: 24 })];
+    if (b.t === 'fotos') {
+      const w = [Math.floor(UTIL / 2), Math.ceil(UTIL / 2)], nada = { style: D.BorderStyle.NONE, size: 0, color: 'FFFFFF' }, sin = { top: nada, bottom: nada, left: nada, right: nada }, px = mm => Math.round(mm * 96 / 25.4), filas = [];
+      for (let k = 0; k < b.items.length; k += 2) filas.push(new D.TableRow({ cantSplit: true, children: [0, 1].map(j => {
+        const x = b.items[k + j];
+        return new D.TableCell({ width: { size: w[j], type: D.WidthType.DXA }, borders: sin, verticalAlign: D.VerticalAlign.BOTTOM, margins: { top: 60, bottom: 100, left: 100, right: 100 }, children: x ? [
+          new D.Paragraph({ alignment: A.CENTER, keepNext: true, spacing: { after: 60 }, children: [new D.ImageRun({ type: 'jpg', data: x.datos, transformation: { width: px(medidaFoto(x)[0]), height: px(medidaFoto(x)[1]) } })] }),
+          parrafo(x.pie, { alignment: A.CENTER, spacing: { after: 0 } }, { size: 20 })] : [new D.Paragraph({ children: [] })] });
+      }) }));
+      return [new D.Table({ width: { size: UTIL, type: D.WidthType.DXA }, columnWidths: w, layout: D.TableLayoutType.FIXED, borders: { ...sin, insideHorizontal: nada, insideVertical: nada }, rows: filas }), aire()];
+    }
+    if (b.t === 'firma') return [...(b.despedida ? [parrafo(b.despedida, { keepNext: true, spacing: { before: 120, after: 20 } }), parrafo('Atentamente,', { keepNext: true, spacing: { after: 700 } })] : [parrafo(' ', { keepNext: true, spacing: { after: 700 } })]), parrafo('_______________________________', { alignment: A.CENTER, keepNext: true, spacing: { after: 0 } }),
       ...[b.nombre && `**${b.nombre}**`, b.cargo, b.empresa].filter(Boolean).map((t, i, x) => parrafo(t, { alignment: A.CENTER, keepNext: i < x.length - 1, spacing: { after: 0 } }))];
     return [new D.Paragraph({ children: [new D.PageBreak()] })];
   });
@@ -278,7 +380,7 @@ export async function aWord(doc) {
       horizontalPosition: { relative: D.HorizontalPositionRelativeFrom.PAGE, offset: 6.7 * EMU }, verticalPosition: { relative: D.VerticalPositionRelativeFrom.PAGE, offset: 4.2 * EMU },
       wrap: { type: D.TextWrappingType.NONE }, behindDocument: true } })] }),
     ...e.giro.map(t => parrafo(t, { alignment: A.CENTER, indent: { left: cm(9.4), right: cm(-2) }, ...sinAire }, { size: 28 })),
-    parrafo(doc.borrador ? '**BORRADOR SIN APROBAR**' : ' ', { alignment: A.CENTER, indent: { left: cm(9.4), right: cm(-2) }, spacing: { after: 120 } }, { size: 24, color: 'B3261E' }),
+    parrafo(doc.borrador ? `**${doc.marca || 'BORRADOR SIN APROBAR'}**` : ' ', { alignment: A.CENTER, indent: { left: cm(9.4), right: cm(-2) }, spacing: { after: 120 } }, { size: 24, color: 'B3261E' }),
   ] });
   const pie = new D.Footer({ children: [
     parrafo(`${e.direccion} Teléfonos: ${e.telefonos}`, { alignment: A.CENTER, border: { top: { style: D.BorderStyle.SINGLE, size: 8, color: '000000', space: 4 } }, ...sinAire }, { size: 20 }),

@@ -4,11 +4,11 @@
 // · `cola`: cambios hechos aquí que todavía no suben, en orden.
 // · `vista`: copia del servidor con la cola aplicada encima; es lo que se muestra.
 import { SUPABASE_URL, SUPABASE_CLAVE } from './config.js';
-import { uuid, totalVersion } from './util.js';
+import { uuid, totalVersion, avisar } from './util.js';
 
 export const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_CLAVE);
 
-const TABLAS = ['usuarios', 'clientes', 'proyectos', 'cotizaciones', 'versiones', 'partidas', 'listas_precios', 'empresa'];
+const TABLAS = ['usuarios', 'clientes', 'proyectos', 'cotizaciones', 'versiones', 'partidas', 'listas_precios', 'empresa', 'informes', 'hallazgos', 'archivos'];
 const TABLAS_GERENCIA = ['costos_partida', 'listas_costos'];
 const TODAS = [...TABLAS, ...TABLAS_GERENCIA];
 const clave = t => t === 'costos_partida' ? 'partida_id' : 'id';
@@ -30,13 +30,18 @@ export const uno = (t, id) => vista[t].get(id);
 // ---------- IndexedDB ----------
 let bd;
 const abrir = () => new Promise((ok, no) => {
-  const r = indexedDB.open('egr', 1);
-  r.onupgradeneeded = () => {
-    r.result.createObjectStore('tablas');
-    r.result.createObjectStore('cola', { keyPath: 'n', autoIncrement: true });
-    r.result.createObjectStore('meta');
+  const r = indexedDB.open('egr', 2);
+  r.onupgradeneeded = e => {
+    if (e.oldVersion < 1) {
+      r.result.createObjectStore('tablas');
+      r.result.createObjectStore('cola', { keyPath: 'n', autoIncrement: true });
+      r.result.createObjectStore('meta');
+    }
+    r.result.createObjectStore('fotos');
   };
-  r.onsuccess = () => ok(r.result);
+  // Otra pestaña con la app anterior impide preparar los datos.
+  r.onblocked = () => avisar('Cierra las otras pestañas de la app para terminar de actualizarla.', true);
+  r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); location.reload(); }; ok(r.result); };
   r.onerror = () => no(r.error);
 });
 function enBd(almacen, modo, f) {
@@ -74,7 +79,7 @@ export async function iniciar() {
 }
 
 async function borrarTodo() {
-  await Promise.all(['tablas', 'cola', 'meta'].map(a => enBd(a, 'readwrite', s => s.clear())));
+  await Promise.all(['tablas', 'cola', 'meta', 'fotos'].map(a => enBd(a, 'readwrite', s => s.clear())));
   TODAS.forEach(t => servidor[t].clear());
   cola = [];
   Object.assign(estado, { perfil: null, ultima: null, sesionVencida: false, error: null });
@@ -99,10 +104,22 @@ function armarVista() {
         if (costo_unitario != null) vista.costos_partida.set(p.id, { partida_id: p.id, costo_unitario, margen });
         else if (costo_unitario === null) vista.costos_partida.delete(p.id);
       }
+    } else if (op.tipo === 'informe') {
+      vista.informes.set(op.id, { numero: null, estado: 'borrador', rev: null, creado_en: op.creado, ...vista.informes.get(op.id),
+        ...op.datos, id: op.id, proyecto_id: op.proyecto, _local: true });
+      ponerHallazgos(vista, op);
+    } else if (op.tipo === 'quitar') {
+      vista[op.tabla].delete(op.id);
     } else {
       vista[op.tabla].set(op.id, { creado_en: op.creado, ...(op.tabla === 'cotizaciones' ? { estado: 'Por cotizar' } : {}), ...vista[op.tabla].get(op.id), ...op.datos, _local: true });
     }
   }
+}
+
+function ponerHallazgos(donde, op) {
+  const antes = new Map(donde.hallazgos);
+  for (const h of antes.values()) if (h.informe_id === op.id) donde.hallazgos.delete(h.id);
+  for (const h of op.hallazgos) donde.hallazgos.set(h.id, { cotizacion_id: null, ...antes.get(h.id), ...h, informe_id: op.id });
 }
 
 // ---------- Cambios hechos en este teléfono ----------
@@ -122,7 +139,7 @@ export async function crear(tabla, datos) {
   return id;
 }
 
-export async function cambiar(tabla, id, datos) {
+export async function cambiar(tabla, id, datos, extra = {}) {
   const previa = cola.find(o => o.tabla === tabla && o.id === id && o !== enVuelo && !o.conflicto);
   if (previa) {
     Object.assign(previa.datos, datos);
@@ -130,7 +147,7 @@ export async function cambiar(tabla, id, datos) {
     await guardarOp(previa);
     armarVista(); avisarCambio('datos'); subirPronto();
   } else {
-    await encolar({ tipo: 'cambiar', tabla, id, datos, rev: servidor[tabla].get(id)?.rev ?? null });
+    await encolar({ tipo: 'cambiar', tabla, id, datos, rev: servidor[tabla].get(id)?.rev ?? null, ...extra });
   }
 }
 
@@ -147,6 +164,61 @@ export async function guardarVersion({ id, cotizacion, rev, datos, partidas, env
   }
 }
 
+export async function guardarInforme({ id, proyecto, rev, datos, hallazgos }) {
+  const previa = cola.find(o => o.tipo === 'informe' && o.id === id && o !== enVuelo && !o.conflicto);
+  if (previa) {
+    Object.assign(previa, { datos, hallazgos, op: uuid() });
+    delete previa.error;
+    await guardarOp(previa);
+    armarVista(); avisarCambio('datos'); subirPronto();
+  } else {
+    await encolar({ tipo: 'informe', tabla: 'informes', id, proyecto, rev, datos, hallazgos, op: uuid(), intentos: [] });
+  }
+}
+
+// ---------- Fotos ----------
+// La foto se guarda primero en el teléfono; el archivo sube cuando le toca en la cola.
+export async function agregarFoto(blob, { proyecto, informe }) {
+  const id = uuid();
+  await guardarFoto(id, blob);
+  await encolar({ tipo: 'foto', tabla: 'archivos', id,
+    datos: { id, proyecto_id: proyecto, informe_id: informe, tipo: 'foto', ruta: `${proyecto}/${informe}/${id}.jpg`, bytes: blob.size } });
+  return id;
+}
+const guardarFoto = async (id, blob) => {
+  const datos = await blob.arrayBuffer();
+  await enBd('fotos', 'readwrite', s => s.put(datos, id));
+};
+const fotoLocal = async id => {
+  const x = await enBd('fotos', 'readonly', s => s.get(id));
+  return x ? new Blob([x], { type: 'image/jpeg' }) : null;
+};
+// Devuelve la foto, o null si no está en el teléfono y no hay cómo bajarla.
+export async function verFoto(id) {
+  const local = await fotoLocal(id);
+  if (local) return local;
+  const a = uno('archivos', id);
+  if (!a || !estado.enLinea) return null;
+  const { data } = await sb.storage.from('archivos').download(a.ruta);
+  if (data) await guardarFoto(id, data).catch(() => {});
+  return data || null;
+}
+export async function quitarFoto(id) {
+  const a = uno('archivos', id), op = cola.find(o => o.tipo === 'foto' && o.id === id);
+  await enBd('fotos', 'readwrite', s => s.delete(id));
+  if (op && op !== enVuelo) { await quitarOp(op); armarVista(); avisarCambio('datos'); return; }
+  if (a && (a.creado_por == null || a.creado_por === estado.perfil.id || estado.perfil.nivel === 'gerencia')) {
+    await encolar({ tipo: 'quitar', tabla: 'archivos', id, datos: { ruta: a.ruta } });
+  }
+}
+// Si se juntan muchas, se sueltan las que ya subieron y son de informes cerrados.
+async function aligerarFotos() {
+  const ids = await enBd('fotos', 'readonly', s => s.getAllKeys());
+  if (ids.length < 300) return;
+  const sobran = ids.filter(id => !cola.some(o => o.id === id) && uno('informes', uno('archivos', id)?.informe_id)?.estado === 'final');
+  await enBd('fotos', 'readwrite', s => { sobran.forEach(id => s.delete(id)); });
+}
+
 export const pendientesDe = id => cola.some(o => o.id === id);
 
 // ---------- Resolver lo que no pudo subir ----------
@@ -158,11 +230,17 @@ export async function usarLaMia(op) {
 }
 export async function usarLaDelServidor(op) {
   await quitarOp(op);
+  if (op.tipo === 'foto') await enBd('fotos', 'readwrite', s => s.delete(op.id));
   armarVista(); avisarCambio('datos'); avisarCambio('reemplazo');
   await sincronizar();
 }
 export async function comoVersionNueva(op) {
   const id = uuid();
+  if (op.tipo === 'informe') {
+    await quitarOp(op);
+    await guardarInforme({ id, proyecto: op.proyecto, rev: null, datos: op.datos, hallazgos: op.hallazgos.map(h => ({ ...h, id: uuid() })) });
+    return id;
+  }
   const partidas = op.partidas.map(p => ({ ...p, id: uuid() }));
   await quitarOp(op);
   await guardarVersion({ id, cotizacion: op.cotizacion, rev: null, datos: op.datos, partidas, enviar: op.enviar });
@@ -184,7 +262,7 @@ function revisar(r) {
   return r;
 }
 const TEXTOS = [
-  [/row-level security|permission denied/, 'No tienes permiso, o la cotización ya no se puede editar.'],
+  [/row-level security|permission denied/, 'No tienes permiso, o esto ya no se puede editar.'],
   [/duplicate key/, 'Ese dato ya existe.'],
   [/violates foreign key/, 'Depende de otro dato que no se pudo subir.'],
   [/violates check/, 'Hay un dato con un valor no permitido.'],
@@ -197,8 +275,35 @@ async function filaServidor(tabla, id) {
   return r.data;
 }
 
+// Los errores de archivos no traen la misma forma que los de las tablas.
+function revisarArchivo({ error }) {
+  if (!error) return;
+  const n = Number(error.statusCode || error.status) || 0;
+  if (n === 409 || /already exists/i.test(error.message)) return;
+  if (n === 401 || /jwt|exp" claim/i.test(error.message)) throw new SinSesion();
+  if (!n || n >= 500 || n === 429) throw new SinRed();
+  if (/quota|exceeded/i.test(error.message)) throw new Error('No hay espacio para más fotos en la nube.');
+  throw error;
+}
+
 // Devuelve la fila guardada, o null si quedó en conflicto. Lanza si hay error.
 async function subirOp(op) {
+  if (op.tipo === 'quitar') {
+    revisarArchivo(await sb.storage.from('archivos').remove([op.datos.ruta]));
+    const r = revisar(await sb.from(op.tabla).delete().eq('id', op.id));
+    if (r.error) throw r.error;
+    return { borrada: true };
+  }
+  if (op.tipo === 'foto') {
+    const blob = await fotoLocal(op.id);
+    if (!blob) throw new Error('La foto ya no está en este teléfono.');
+    revisarArchivo(await sb.storage.from('archivos').upload(op.datos.ruta, blob, { contentType: 'image/jpeg' }));
+    const r = revisar(await sb.from('archivos').insert(op.datos).select().single());
+    if (!r.error) return r.data;
+    const ya = r.error.code === '23505' ? await filaServidor('archivos', op.id) : null;
+    if (!ya) throw r.error;
+    return ya;
+  }
   if (op.tipo === 'insertar') {
     const r = revisar(await sb.from(op.tabla).insert(op.datos).select().single());
     if (!r.error) return r.data;
@@ -210,7 +315,9 @@ async function subirOp(op) {
     await guardarOp(op);
   }
   if (op.tipo === 'cambiar') {
-    const r = revisar(await sb.from(op.tabla).update(op.datos).eq('id', op.id).eq('rev', op.rev).select());
+    const q = sb.from(op.tabla).update(op.datos).eq('id', op.id);
+    // Los hallazgos no llevan revisión propia: la lleva su informe.
+    const r = revisar(await (op.tabla === 'hallazgos' ? q : q.eq('rev', op.rev)).select());
     if (r.error) throw r.error;
     if (r.data.length) return r.data[0];
     const ahora = await filaServidor(op.tabla, op.id);
@@ -223,13 +330,15 @@ async function subirOp(op) {
   }
   if (!op.intentos.includes(op.op)) { op.intentos.push(op.op); await guardarOp(op); }
   const enviado = op.op;
-  const llamar = () => sb.rpc('guardar_version', {
+  const llamar = () => op.tipo === 'informe' ? sb.rpc('guardar_informe', {
+    p_id: op.id, p_proyecto: op.proyecto, p_rev: op.rev, p_op: enviado, p_datos: op.datos, p_hallazgos: op.hallazgos,
+  }) : sb.rpc('guardar_version', {
     p_id: op.id, p_cotizacion: op.cotizacion, p_rev: op.rev, p_op: enviado,
     p_datos: op.datos, p_partidas: op.partidas, p_enviar: op.enviar,
   });
   let r = revisar(await llamar());
   if (r.error?.code === 'PT409') {
-    const ahora = await filaServidor('versiones', op.id);
+    const ahora = await filaServidor(op.tabla, op.id);
     if (ahora && op.intentos.includes(ahora.ultima_op)) {
       op.rev = ahora.rev;   // el último cambio de arriba es nuestro
       r = revisar(await llamar());
@@ -250,7 +359,7 @@ async function subir() {
   for (;;) {
     const op = cola.find(o => {
       if (o.error || o.conflicto) { detenidos.add(o.id); return false; }
-      const usa = [o.id, o.cotizacion, ...Object.values(o.datos)];
+      const usa = [o.id, o.cotizacion, o.proyecto, o.informe, ...Object.values(o.datos)];
       if (usa.some(x => typeof x === 'string' && detenidos.has(x))) { detenidos.add(o.id); return false; }
       return true;
     });
@@ -259,7 +368,8 @@ async function subir() {
     try {
       const fila = await subirOp(op);
       if (!fila) { detenidos.add(op.id); algo = true; continue; }
-      servidor[op.tabla].set(op.id, fila);
+      if (fila.borrada) servidor[op.tabla].delete(op.id); else servidor[op.tabla].set(op.id, fila);
+      if (op.tipo === 'informe') ponerHallazgos(servidor, op);
       if (op.tipo === 'version') {
         for (const p of [...servidor.partidas.values()]) if (p.version_id === op.id) servidor.partidas.delete(p.id);
         for (const { costo_unitario, margen, ...p } of op.partidas) {
@@ -340,6 +450,7 @@ async function unaVuelta() {
     await guardarMeta('perfil', perfil);
     await guardarMeta('ultima', estado.ultima);
     Object.assign(estado, { enLinea: true, sesionVencida: false, error: null });
+    aligerarFotos().catch(() => {});
   } catch (e) {
     if (e instanceof SinSesion) { estado.sesionVencida = true; estado.enLinea = true; }
     else if (e instanceof SinRed || e instanceof TypeError) estado.enLinea = false;
