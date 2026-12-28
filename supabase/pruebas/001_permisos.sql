@@ -109,6 +109,13 @@ update informes set fecha_entrega=current_date;
 select pg_temp.falla($$update hallazgos set descripcion='z'$$,'hallazgo de informe final no se edita');
 update hallazgos set cotizacion_id='30000000-0000-0000-0000-000000000001';
 select pg_temp.ok((select cotizacion_id is not null from hallazgos),'hallazgo se enlaza a su cotización');
+select id from guardar_informe('70000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001',null,'71000000-0000-0000-0000-000000000001','{"titulo":"J","contenido":{"version":1}}','[{"id":"72000000-0000-0000-0000-000000000001","orden":0,"equipo":"M","descripcion":"H1"},{"id":"72000000-0000-0000-0000-000000000002","orden":1,"descripcion":"H2"}]') \gset
+update hallazgos set cotizacion_id='30000000-0000-0000-0000-000000000001' where id='72000000-0000-0000-0000-000000000001';
+select rev from informes where id='70000000-0000-0000-0000-000000000002' \gset
+select id from guardar_informe('70000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001',:rev,'71000000-0000-0000-0000-000000000002','{"titulo":"J2","contenido":{}}','[{"id":"72000000-0000-0000-0000-000000000001","orden":0,"descripcion":"H1b"}]') \gset
+select pg_temp.ok((select string_agg(descripcion||(cotizacion_id is not null),',')='H1btrue' from hallazgos where informe_id='70000000-0000-0000-0000-000000000002'),'guardar informe reemplaza hallazgos y conserva su cotización');
+select pg_temp.falla($$select guardar_informe('70000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000001',1,'71000000-0000-0000-0000-000000000003','{"titulo":"K"}','[]')$$,'un informe con copia vieja no pisa la nueva');
+select pg_temp.falla($$select guardar_informe('70000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',(select rev from informes where id='70000000-0000-0000-0000-000000000001'),'71000000-0000-0000-0000-000000000004','{"titulo":"K"}','[]')$$,'guardar no cambia un informe cerrado');
 select pg_temp.falla($$delete from proyectos$$,'nadie borra proyectos');
 with u as (update clientes set nombre='N' where rev=99 returning 1) select pg_temp.ok((select count(*)=0 from u),'una copia vieja no pisa la nueva');
 reset role;

@@ -180,8 +180,8 @@ const ANCHO = HOJA.der - HOJA.izq, PT = 0.3528;
 const latino = t => String(t).replace(/≈\s*/g, 'aprox. ').replace(/[−‑]/g, '-').replace(/≤/g, 'hasta').replace(/≥/g, 'desde')
   .replace(/[^\n\u0020-\u007e\u00a0-\u00ff–—‘’“”•…€]/g, '');
 
-// Cada foto cabe en 70 × 58 mm sin deformarse.
-const medidaFoto = x => { const k = Math.min(70 / x.ancho, 58 / x.alto); return [x.ancho * k, x.alto * k]; };
+// Cada foto cabe en 70 × 48 mm, tres filas por hoja, sin deformarse.
+const medidaFoto = x => { const k = Math.min(70 / x.ancho, 48 / x.alto); return [x.ancho * k, x.alto * k]; };
 
 export async function aPdf(doc) {
   await cargar('vendor/jspdf-4.2.1.js');
@@ -253,7 +253,7 @@ export async function aPdf(doc) {
     if (b.t === 'parrafo') { escribir(partir(b.texto, ANCHO, 11), HOJA.izq, ANCHO, 11, b); y += b.junto ? 0.5 : 3; }
     if (b.t === 'titulo' || b.t === 'subtitulo') {
       const sig = doc.bloques[i + 1];
-      caber(sig?.t === 'fotos' ? 75 : sig?.t === 'subtitulo' ? 28 + (doc.bloques[i + 2]?.t === 'fotos' ? 55 : 0) : sig?.t === 'tabla' ? 32 : 20); y += 1.5;
+      caber(sig?.t === 'fotos' ? 68 : sig?.t === 'subtitulo' ? 28 + (doc.bloques[i + 2]?.t === 'fotos' ? 48 : 0) : sig?.t === 'tabla' ? 32 : 20); y += 1.5;
       escribir(partir(`**${b.texto}**`, ANCHO, b.t === 'titulo' ? 12 : 11), HOJA.izq, ANCHO, b.t === 'titulo' ? 12 : 11, { color: AZUL }); y += 1.5;
     }
     if (b.t === 'lista') {

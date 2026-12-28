@@ -9,7 +9,7 @@ como() { if [ "$(id -u)" = 0 ]; then su postgres -c "$*"; else bash -c "$*"; fi;
 trap 'kill $(jobs -p) 2>/dev/null || true; como "$B/pg_ctl -D $D/d stop -m immediate" >/dev/null 2>&1 || true; rm -rf "$D"' EXIT
 como "$B/initdb -U postgres -A trust -D $D/d >/dev/null 2>&1; $B/pg_ctl -D $D/d -o '-p 5544 -k $D' -l $D/log -w start >/dev/null"
 P="psql -h $D -p 5544 -U postgres -v ON_ERROR_STOP=1 -q -At"
-for base in permisos app solar; do
+for base in permisos app solar informe; do
   $P -c "create database $base"
   for f in supabase/pruebas/000_entorno_local.sql supabase/migrations/*.sql; do $P -d $base -f "$f"; done
 done
@@ -31,7 +31,10 @@ recorrer() { # base, puerto de la app, puerto de PostgREST, prueba
   kill $a $b
   return $r
 }
-recorrer app 8090 3055 app.mjs & uno=$!
-recorrer solar 8091 3056 solar-app.mjs & dos=$!
-mal=0; wait $uno || mal=1; wait $dos || mal=1
+# SOLO=informe corre un solo recorrido.
+mal=0; pids=()
+for r in "app 8090 3055 app.mjs" "solar 8091 3056 solar-app.mjs" "informe 8092 3057 informe-app.mjs"; do
+  if [ "${SOLO:-${r%% *}}" = "${r%% *}" ]; then recorrer $r & pids+=($!); fi
+done
+for x in "${pids[@]}"; do wait "$x" || mal=1; done
 exit $mal

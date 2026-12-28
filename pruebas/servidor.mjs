@@ -7,6 +7,7 @@ import { extname, join, normalize } from 'node:path';
 const [, , PUERTO = '8090', PGRST = '3055'] = process.argv;
 const SECRETO = 'clave-de-prueba-local-de-32-caracteres-o-mas';
 const USUARIOS = { 'g@prueba.gt': '00000000-0000-0000-0000-000000000001', 't@prueba.gt': '00000000-0000-0000-0000-000000000002' };
+const archivos = new Map();
 const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 const token = sub => {
@@ -25,6 +26,19 @@ http.createServer(async (q, r) => {
       user: { id, email: correo, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' } });
   }
   if (url.pathname.startsWith('/auth/')) return json(200, {});
+  // Archivos: en memoria, con las mismas respuestas que Supabase.
+  if (url.pathname.startsWith('/storage/v1/object/archivos')) {
+    const ruta = decodeURIComponent(url.pathname.slice('/storage/v1/object/archivos/'.length));
+    if (q.method === 'POST') {
+      if (archivos.has(ruta)) return json(400, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
+      const form = await new Response(cuerpo, { headers: { 'content-type': q.headers['content-type'] } }).formData();
+      archivos.set(ruta, Buffer.from(await [...form.values()].find(x => typeof x !== 'string').arrayBuffer()));
+      return json(200, { Key: 'archivos/' + ruta, Id: ruta });
+    }
+    if (q.method === 'DELETE') { const { prefixes } = JSON.parse(cuerpo); return json(200, prefixes.filter(x => archivos.delete(x)).map(name => ({ name }))); }
+    if (!archivos.has(ruta)) return json(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+    r.writeHead(200, { 'content-type': 'image/jpeg' }); return r.end(archivos.get(ruta));
+  }
   if (url.pathname.startsWith('/rest/v1')) {
     const { host, connection, ...h } = q.headers;
     if (h.authorization === 'Bearer clave') delete h.authorization;

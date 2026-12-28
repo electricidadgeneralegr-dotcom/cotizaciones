@@ -281,7 +281,7 @@ function informe(id) {
   const cerrado = i.estado === 'final', todos = informes(i.proyecto_id);
   const ultima = !todos.some(x => x.contenido?.raiz === (i.contenido?.raiz || i.id) && versionDe(x) > versionDe(i));
   vista.innerHTML = `<a class="volver" href="#/proyecto/${i.proyecto_id}">‹ ${esc(cliente(p))} · ${esc(p?.nombre || '')}</a>
-    <h1>Informe ${esc(codigo(p))}</h1><p class="sub">${esc(nombreInforme(i))}</p><div class="chips">${chip(cerrado ? 'Cerrado' : 'Borrador')}
+    <h1>Informe ${esc(p?.codigo || 'sin código todavía')}</h1><p class="sub">${esc(nombreInforme(i))}</p><div class="chips">${chip(cerrado ? 'Cerrado' : 'Borrador')}
     ${i.fecha_entrega ? chip(`Entregado ${fecha(i.fecha_entrega)}`, 'aprobado') : ''}</div>
     <div id="acciones" class="fila">${cerrado && !i.fecha_entrega ? '<button data-a="entregar">Marcar entregado</button>' : ''}${cerrado && ultima ? '<button data-a="version">Hacer versión nueva</button>' : ''}</div>
     <div id="papel"></div><div id="cuerpo"></div>`;
