@@ -105,6 +105,10 @@ const PRECIOS_EST = [
   'tierra',
 ];
 
+export const TARIFAS_BASE = BASE.tar, BOS_BASE = BASE.bos, CATALOGO = BASE.cat;
+// Precios que todavía son de ejemplo. La primera lista no lo anotaba: solo el panel y los inversores eran reales.
+export const sinConfirmar = l => l?.parametros?.ejemplo ?? [...PRECIOS, ...PRECIOS_EST].filter(k => k !== 'panelU');
+
 // Une los valores técnicos con una lista de precios publicada. Un inversor sin precio no se ofrece.
 export function configurar(lista, sumaIva = false) {
   const p = lista?.precios || {},

@@ -6,7 +6,10 @@ import { createHmac } from 'node:crypto';
 import { extname, join, normalize } from 'node:path';
 const [, , PUERTO = '8090', PGRST = '3055'] = process.argv;
 const SECRETO = 'clave-de-prueba-local-de-32-caracteres-o-mas';
-const USUARIOS = { 'g@prueba.gt': '00000000-0000-0000-0000-000000000001', 't@prueba.gt': '00000000-0000-0000-0000-000000000002' };
+const USUARIOS = { 'g@prueba.gt': '00000000-0000-0000-0000-000000000001', 't@prueba.gt': '00000000-0000-0000-0000-000000000002', 'n@prueba.gt': '00000000-0000-0000-0000-000000000003' };
+const claves = {}, gastados = new Set();
+const sesion = correo => ({ access_token: token(USUARIOS[correo]), token_type: 'bearer', expires_in: 3600, refresh_token: 'r-' + correo,
+  user: { id: USUARIOS[correo], email: correo, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' } });
 const archivos = new Map();
 const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -21,9 +24,18 @@ http.createServer(async (q, r) => {
   const json = (s, o) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
   if (url.pathname === '/auth/v1/token') {
     const d = JSON.parse(cuerpo), correo = d.email || String(d.refresh_token).slice(2), id = USUARIOS[correo];
-    if (!id || (d.password !== undefined && d.password !== 'prueba')) return json(400, { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'x' });
-    return json(200, { access_token: token(id), token_type: 'bearer', expires_in: 3600, refresh_token: 'r-' + correo,
-      user: { id, email: correo, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' } });
+    if (!id || (d.password !== undefined && d.password !== (claves[correo] || 'prueba'))) return json(400, { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'x' });
+    return json(200, sesion(correo));
+  }
+  // Enlaces de invitación: «enlace-correo», de un solo uso
+  if (url.pathname === '/auth/v1/verify') {
+    const h = JSON.parse(cuerpo).token_hash, correo = String(h).slice(7);
+    if (!USUARIOS[correo] || gastados.has(h)) return json(403, { error_code: 'otp_expired', msg: 'x' });
+    gastados.add(h); return json(200, sesion(correo));
+  }
+  if (url.pathname === '/auth/v1/user' && q.method === 'PUT') {
+    const id = JSON.parse(Buffer.from(q.headers.authorization.split('.')[1], 'base64url')).sub, correo = Object.keys(USUARIOS).find(k => USUARIOS[k] === id);
+    claves[correo] = JSON.parse(cuerpo).password; return json(200, sesion(correo).user);
   }
   if (url.pathname.startsWith('/auth/')) return json(200, {});
   // Archivos: en memoria, con las mismas respuestas que Supabase.

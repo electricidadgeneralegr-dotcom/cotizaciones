@@ -1,7 +1,7 @@
 // Pantalla del cálculo solar y su resumen dentro de la cotización.
 import { $, esc, Q, red, uuid, avisar, preguntar, campo, lista } from './util.js';
 import * as D from './datos.js';
-import { calcular, configurar, mezclar, ENTRADAS, HSP, PRESETS, TECHO_N, TIPO_N } from './solar.js';
+import { calcular, configurar, mezclar, ENTRADAS, HSP, PRESETS, TECHO_N, TIPO_N, sinConfirmar } from './solar.js';
 
 const n = (x, d = 0) => Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const TARIFAS = { btss: 'BTSS social', bts: 'BTS no social', btsa: 'BTSA autoproductor' };
@@ -10,7 +10,7 @@ const cuadro = (t, v, s = '') => `<div class="cuadro"><span>${t}</span><b>${v}</
 const dato = (t, v) => v ? `<dt>${t}</dt><dd>${v}</dd>` : '';
 
 export const listaVigente = () => D.todo('listas_precios').sort((a, b) => b.vigente_desde > a.vigente_desde ? 1 : -1)[0];
-const listaCostos = l => l && D.todo('listas_costos').find(x => x.lista_precios_id === l.id);
+export const listaCostos = l => l && D.todo('listas_costos').find(x => x.lista_precios_id === l.id);
 
 // Resumen del cálculo. `total` es el de la cotización, que puede haber cambiado a mano.
 export function resumenSolar(r, total) {
@@ -116,7 +116,7 @@ export function pantallaSolar(vista, ctx) {
     $('#res').innerHTML = `<h2>Resultado</h2>${!precios ? '<p class="nota alerta">Gerencia todavía no ha publicado la lista de precios solares.</p>'
       : falla ? `<p class="nota alerta">${esc(falla)}</p>`
       : !r.ok ? `<p class="nota">${esc(r.msg || 'Falta el consumo.')}</p>`
-      : `${r.warn.map(x => `<p class="nota alerta">${esc(x)}</p>`).join('')}${resumenSolar(r, r.total)}
+      : `${sinConfirmar(precios).length ? '<p class="nota alerta">La lista todavía tiene precios de ejemplo. Gerencia debe confirmarlos antes de enviar esta cotización.</p>' : ''}${r.warn.map(x => `<p class="nota alerta">${esc(x)}</p>`).join('')}${resumenSolar(r, r.total)}
         ${r.notes.map(x => `<p class="nota">${esc(x)}</p>`).join('')}
         <h3>Partidas</h3>${r.L.map(l => `<div class="linea"><div class="entre"><b>${esc(l[0])}</b><span class="monto">${Q(l[2])}</span></div>${l[1] === 'Global' ? '' : `<small>${esc(l[1])}</small>`}</div>`).join('')}
         <div class="totales">${costos ? `<div class="entre"><span>Costo</span><span>${Q(costo)}</span></div><div class="entre"><span>Ganancia</span><span>${Q(suma - costo)}</span></div>` : ''}

@@ -402,6 +402,17 @@ async function bajarTabla(t) {
   }
 }
 
+// Todas las tablas, también las que la app no usa a diario. Solo gerencia.
+export async function bajarRespaldo() {
+  await sincronizar();
+  if (estado.sesionVencida) throw new Error('Tu sesión venció. Vuelve a entrar.');
+  if (!estado.enLinea) throw new Error('Esto necesita internet.');
+  if (cola.length) throw new Error('Hay cambios sin subir. Toca el aviso de arriba antes de respaldar.');
+  const ts = [...TODAS, 'equipos', 'cotizaciones_proveedor', 'partidas_proveedor', 'historial'];
+  try { return Object.fromEntries(await Promise.all(ts.map(async t => [t, await bajarTabla(t)]))); }
+  catch (e) { throw new Error(e instanceof SinRed ? 'Se perdió la conexión. Intenta de nuevo.' : traducir(e)); }
+}
+
 async function bajarPerfil() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) {
@@ -479,6 +490,19 @@ export async function entrar(correo, contrasena) {
   await guardarMeta('perfil', perfil);
   await sincronizar();
 }
+// Quien recibe un enlace elige su contraseña y queda dentro. El enlace se gasta en el primer intento.
+let aceptado = null;
+export async function aceptarInvitacion(tipo, token, contrasena) {
+  if (aceptado !== token) {
+    const { error } = await sb.auth.verifyOtp({ token_hash: token, type: tipo });
+    if (error) throw new Error(!error.status ? 'Necesitas internet para entrar.' : 'El enlace ya venció o ya se usó. Pide otro a gerencia.');
+    aceptado = token;
+  }
+  const { data, error } = await sb.auth.updateUser({ password: contrasena });
+  if (error) throw new Error(!error.status ? 'Se perdió la conexión. Intenta de nuevo.' : error.code === 'same_password' ? 'Elige una contraseña distinta a la anterior.' : error.code === 'weak_password' ? 'Elige una contraseña más larga o más difícil.' : error.message);
+  await entrar(data.user.email, contrasena);
+}
+
 export async function salir() {
   await sb.auth.signOut({ scope: 'local' }).catch(() => {});
   await borrarTodo();

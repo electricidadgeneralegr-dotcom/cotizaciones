@@ -2,6 +2,7 @@ import { $, $$, esc, Q, num, red, fecha, hoy, uuid, plano, totalVersion, avisar,
 import * as D from './datos.js';
 import { armar, armarInforme, aPdf, aWord, descargar } from './documento.js';
 import { pantallaSolar, resumenSolar, detalleSolar } from './pantalla-solar.js';
+import { pantallaPrecios, pantallaUsuarios, pantallaRespaldo, faltaRespaldo } from './pantalla-gerencia.js';
 import { editarInforme, verInforme, soltarFotos, informeNuevo, nombreInforme, versionDe, periodo, hallazgosDe } from './pantalla-informe.js';
 
 const { estado } = D;
@@ -60,23 +61,26 @@ const tarjetaInf = i => {
 // ---------- Pantallas ----------
 const RUTAS = {
   '': inicio, proyectos, nuevo, proyecto, editar, cotizacion, solar, informe, panel, pendientes, cuenta,
+  precios: () => { editor = pantallaPrecios(vista); }, usuarios: () => { editor = pantallaUsuarios(vista); }, respaldo: () => pantallaRespaldo(vista, filasRegistro),
 };
+const DE_GERENCIA = ['panel', 'precios', 'usuarios', 'respaldo'];
 let editor = null;
 
 function dibujar() {
   editor = null; soltarFotos();
+  const [ruta = '', id, extra] = location.hash.replace(/^#\//, '').split('/');
+  if (ruta === 'invitacion') return invitacion(id, extra);
   if (!estado.perfil) return entrada();
-  const [ruta = '', id] = location.hash.replace(/^#\//, '').split('/');
   marco(ruta);
   const f = RUTAS[ruta] || inicio;
-  if (f === panel && !esGerencia()) return inicio();
+  if (DE_GERENCIA.includes(ruta) && !esGerencia()) return inicio();
   f(id);
 }
 function marco(ruta) {
   $('#barra').hidden = $('#menu').hidden = false;
   pintarBarra();
   const m = [['', 'Inicio'], ['proyectos', 'Proyectos'], ...(esGerencia() ? [['panel', 'Panel']] : []), ['cuenta', 'Cuenta']];
-  const activa = ['proyecto', 'cotizacion', 'solar', 'informe', 'nuevo', 'editar'].includes(ruta) ? 'proyectos' : ruta;
+  const activa = ['proyecto', 'cotizacion', 'solar', 'informe', 'nuevo', 'editar'].includes(ruta) ? 'proyectos' : DE_GERENCIA.includes(ruta) ? 'panel' : ruta;
   $('#menu').innerHTML = m.map(([r, t]) => `<a href="#/${r}"${r === activa ? ' aria-current="page"' : ''}>${t}</a>`).join('');
 }
 function pintarBarra() {
@@ -111,6 +115,27 @@ async function entrarCon(f) {
   }
 }
 
+function invitacion(tipo, token) {
+  $('#barra').hidden = $('#menu').hidden = true;
+  if (estado.perfil) {
+    vista.innerHTML = `<div class="entrada"><h1>Ya hay una sesión abierta</h1><p>Este teléfono está usando la cuenta de ${esc(estado.perfil.nombre)}. Ciérrala antes de abrir el enlace, o ábrelo en otro teléfono.</p><a class="boton pri ancho" href="#/cuenta">Ir a la cuenta</a></div>`;
+    return;
+  }
+  vista.innerHTML = `<form class="entrada"><img src="img/logo.png" alt="EGR"><h1>Elige tu contraseña</h1>
+    ${campo('clave', 'Contraseña nueva (8 caracteres o más)', '', 'type="password" autocomplete="new-password" minlength="8" required')}
+    ${campo('otra', 'Repítela', '', 'type="password" autocomplete="new-password" required')}
+    <p class="error" role="alert"></p><button class="pri">Guardar y entrar</button></form>`;
+  const f = $('form', vista), b = $('button.pri', f), error = t => { $('.error', f).textContent = t; };
+  editor = { ruta: 'invitacion' };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    if (f.clave.value !== f.otra.value) return error('Las dos contraseñas no son iguales.');
+    b.disabled = true; error('');
+    try { await D.aceptarInvitacion(tipo === 'recovery' ? 'recovery' : 'invite', token, f.clave.value); location.replace('#/'); }
+    catch (x) { error(x.message); b.disabled = false; }
+  };
+}
+
 function inicio() {
   const dev = D.todo('versiones').filter(v => v.estado === 'devuelta'
     && !versiones(v.cotizacion_id).some(x => x.estado === 'aprobada' && x.numero > v.numero));
@@ -119,6 +144,7 @@ function inicio() {
   const rec = D.todo('cotizaciones').sort((a, b) => ((b.actualizado_en || b.creado_en) > (a.actualizado_en || a.creado_en) ? 1 : -1)).slice(0, 6);
   const grupo = (t, vs) => vs.length ? `<h2>${t}</h2>${vs.map(v => D.uno('cotizaciones', v.cotizacion_id)).filter(Boolean).map(tarjetaCot).join('')}` : '';
   vista.innerHTML = `<h1>Hola, ${esc(estado.perfil.nombre.split(' ')[0])}</h1>
+    ${esGerencia() && faltaRespaldo() ? '<p class="nota alerta">Hace falta un respaldo de esta semana. <a href="#/respaldo">Descargarlo</a></p>' : ''}
     <a class="boton pri" href="#/nuevo">+ Nuevo proyecto</a>
     ${grupo('Por revisar', rev)}${grupo('Devueltas para corregir', dev)}${abiertos.length ? `<h2>Informes sin cerrar</h2>${abiertos.map(tarjetaInf).join('')}` : ''}
     <h2>Recientes</h2>${rec.map(tarjetaCot).join('') || vacio('Todavía no hay proyectos.')}`;
@@ -556,6 +582,14 @@ function editarVersion(c, v) {
   pintar();
 }
 
+// Las mismas columnas que la hoja de Drive.
+const filasRegistro = () => D.todo('cotizaciones').map(c => {
+  const p = D.uno('proyectos', c.proyecto_id), v = vigente(c.id);
+  const entregas = c.sufijo ? [] : informes(p.id).map(i => i.fecha_entrega).filter(Boolean).sort();
+  return [codigoCot(c), cliente(p), c.titulo, usuario(p.responsable_id) || /Responsable: ([^.\n]+)/.exec(p.notas || '')?.[1] || '', c.fecha_cotizacion, v?.total, v ? (v.materiales_incluidos ? 'Sí' : 'No') : '',
+    c.estado, c.fecha_envio, c.fecha_inicio, c.fecha_fin, entregas.at(-1), c.notas];
+}).sort((a, b) => a[0].localeCompare(b[0]));
+
 // ---------- Panel ----------
 let anio = '';
 function panel() {
@@ -577,6 +611,7 @@ function panel() {
     <h2>Por revisar</h2>${rev.map(tarjetaCot).join('') || vacio('Nada pendiente de revisión.')}
     ${ven.length ? `<h2>Vencidas sin respuesta</h2>${ven.map(tarjetaCot).join('')}` : ''}
     ${cs.length ? `<h2>Por responsable</h2><dl>${[...resp].map(([u, x]) => `<dt>${esc(usuario(u) || 'Sin asignar')}</dt><dd>${x.length} · ${Q(suma(x))}</dd>`).join('')}</dl>` : ''}`;
+  vista.insertAdjacentHTML('beforeend', `<h2>Administrar</h2><div class="fila"><a class="boton" href="#/precios">Precios solares</a><a class="boton" href="#/usuarios">Usuarios</a><a class="boton" href="#/respaldo">Respaldo y Registro</a></div>`);
   $('[name=anio]').onchange = e => { anio = e.target.value; panel(); };
   $$('[data-ver]').forEach(a => { a.onclick = () => { filtro = { texto: '', estado: a.dataset.ver }; }; });
 }

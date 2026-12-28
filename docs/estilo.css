@@ -69,3 +69,5 @@ figure img, .sin-foto { display: grid; place-items: center; width: 100%; aspect-
 figure label { margin: 6px 0; } .mover { min-width: 44px; padding: 8px; }
 #tomar { position: relative; font-size: 16px; color: var(--tinta); margin: 12px 0; } #tomar input { position: absolute; inset: 0; opacity: 0; cursor: pointer; height: 100%; margin: 0; }
 #tomar:focus-within { outline: 3px solid var(--amarillo); outline-offset: 2px; } .ocupado { opacity: .6; pointer-events: none; }
+.precio { border-bottom: 1px solid var(--borde); padding: 4px 0 8px; } .precio label { margin: 6px 0 2px; }
+summary small { font-weight: 400; } details.tarjeta summary { padding: 0; } progress { width: 100%; height: 14px; }
