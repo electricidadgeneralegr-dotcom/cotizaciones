@@ -13,7 +13,8 @@ const lineas = t => String(t || '').split('\n').map(x => x.replace(/^\s*[-•*]\
 // «**texto**» sale en negrita.
 const trozos = t => String(t).split('**').map((texto, i) => ({ texto, negrita: i % 2 === 1 })).filter(x => x.texto);
 
-// d: { codigo, version, cliente, contacto, titulo, partidas, firma, empresa, lista, parametros }
+// d: { codigo, version, cliente, contacto, titulo, partidas, firma, empresa, lista, parametros, soloTotal }
+// Con `soloTotal` las partidas salen sin ningún precio y al final va el total del proyecto.
 export function armar(d) {
   const v = d.version, c = v.contenido || {}, r = v.calculo_solar?.resultado, b = [];
   const emision = v.aprobado_en ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date(v.aprobado_en)) : hoy();
@@ -39,11 +40,14 @@ export function armar(d) {
   const unitario = d.partidas.some(x => Number(x.cantidad) !== 1);
   const sub = red(d.partidas.reduce((a, x) => a + red(x.cantidad * x.precio_unitario), 0));
   const cuantos = x => `${n(x.cantidad, Number.isInteger(Number(x.cantidad)) ? 0 : 2)}${x.unidad ? ' ' + x.unidad : ''}`;
-  b.push({ t: 'tabla', anchos: unitario ? [0.46, 0.16, 0.19, 0.19] : [0.77, 0.23],
+  const que = x => x.descripcion + (x.detalle && !unitario ? `. ${x.detalle}` : '');
+  if (d.soloTotal) b.push({ t: 'tabla', anchos: unitario ? [0.77, 0.23] : [1], anchoTotal: 0.23, cabeza: unitario ? ['Descripción', 'Cantidad'] : ['Descripción'],
+    filas: d.partidas.map(x => unitario ? [que(x), cuantos(x)] : [que(x)]), totales: [[v.iva === 'no_aplica' ? 'TOTAL' : 'TOTAL (incluye IVA)', Q(v.total)]] });
+  else b.push({ t: 'tabla', anchos: unitario ? [0.46, 0.16, 0.19, 0.19] : [0.77, 0.23],
     cabeza: unitario ? ['Descripción', 'Cantidad', 'P. unitario', 'Monto'] : ['Descripción', 'Monto'],
     filas: d.partidas.map(x => {
-      const que = x.descripcion + (x.detalle && !unitario ? `. ${x.detalle}` : ''), m = Q(red(x.cantidad * x.precio_unitario));
-      return unitario ? [que, cuantos(x), red(x.precio_unitario) === Number(x.precio_unitario) ? Q(x.precio_unitario) : `Q ${n(x.precio_unitario, 4)}`, m] : [que, m];
+      const m = Q(red(x.cantidad * x.precio_unitario));
+      return unitario ? [que(x), cuantos(x), red(x.precio_unitario) === Number(x.precio_unitario) ? Q(x.precio_unitario) : `Q ${n(x.precio_unitario, 4)}`, m] : [que(x), m];
     }),
     totales: v.iva === 'se_suma' ? [['Subtotal', Q(sub)], ['IVA 12 %', Q(v.total - sub)], ['TOTAL', Q(v.total)]]
       : [[v.iva === 'incluido' ? 'TOTAL (incluye IVA)' : 'TOTAL', Q(v.total)]] });
@@ -66,7 +70,7 @@ export function armar(d) {
     fichas.forEach(x => b.push({ t: 'subtitulo', texto: x.titulo }, { t: 'datos', filas: x.filas }, ...(x.enlace ? [{ t: 'enlace', texto: 'Ficha técnica del fabricante', url: x.enlace }] : [])));
     p('Datos de las fichas técnicas de los fabricantes; pueden cambiar sin previo aviso.');
   }
-  return { bloques: b, borrador: v.estado !== 'aprobada', empresa: d.empresa, nombre: `Cotizacion ${d.codigo} v${v.numero || 1}${v.estado === 'aprobada' ? '' : ' BORRADOR'}` };
+  return { bloques: b, borrador: v.estado !== 'aprobada', empresa: d.empresa, nombre: `Cotizacion ${d.codigo} v${v.numero || 1}${d.soloTotal ? '' : ' con precios'}${v.estado === 'aprobada' ? '' : ' BORRADOR'}` };
 }
 
 // d: { codigo, informe, orden, version, cliente, lugar, hallazgos, firma, empresa }
@@ -275,7 +279,7 @@ export async function aPdf(doc) {
         if (y + alto > HOJA.abajo) { pagina(); cabeza(); }
         fila(f, b.anchos, { alineado: der });
       });
-      const ult = b.anchos.at(-1);
+      const ult = b.anchoTotal || b.anchos.at(-1);
       caber(b.totales.length * 7);
       b.totales.forEach((f, k) => fila(f, [1 - ult, ult], { negrita: k === b.totales.length - 1, fondo: k === b.totales.length - 1 ? CELESTE : undefined, alineado: ['right', 'right'] }));
       y += 4;
@@ -348,11 +352,12 @@ export async function aWord(doc) {
       return [tabla(w, b.filas.map(f => new D.TableRow({ cantSplit: true, children: [celda(f[0], w[0], { negrita: true, tam: 21, fondo: b.fondo && CELESTE }), celda(f[1], w[1], { tam: 21 })] }))), aire()];
     }
     if (b.t === 'tabla') {
-      const w = b.anchos.map(x => Math.round(x * UTIL));
+      // Una sola columna ocupa las dos de la fila del total.
+      const una = b.anchos.length === 1, w = (una ? [1 - b.anchoTotal, b.anchoTotal] : b.anchos).map(x => Math.round(x * UTIL)), ancho = i => una ? UTIL : w[i], span = una ? 2 : undefined;
       w[0] += UTIL - w.reduce((a, x) => a + x, 0);
       return [tabla(w, [
-        new D.TableRow({ tableHeader: true, cantSplit: true, children: b.cabeza.map((t, i) => celda(t, w[i], { alinear: A.CENTER, fondo: AZUL, color: [255, 255, 255], negrita: true })) }),
-        ...b.filas.map(f => new D.TableRow({ cantSplit: true, children: f.map((t, i) => celda(t, w[i], { alinear: i && !b.texto ? A.RIGHT : A.LEFT })) })),
+        new D.TableRow({ tableHeader: true, cantSplit: true, children: b.cabeza.map((t, i) => celda(t, ancho(i), { span, alinear: A.CENTER, fondo: AZUL, color: [255, 255, 255], negrita: true })) }),
+        ...b.filas.map(f => new D.TableRow({ cantSplit: true, children: f.map((t, i) => celda(t, ancho(i), { span, alinear: i && !b.texto ? A.RIGHT : A.LEFT })) })),
         ...b.totales.map(([t, m], i) => { const x = i === b.totales.length - 1 ? { negrita: true, fondo: CELESTE } : {};
           return new D.TableRow({ cantSplit: true, children: [celda(t, UTIL - w.at(-1), { alinear: A.RIGHT, span: w.length - 1, ...x }), celda(m, w.at(-1), { alinear: A.RIGHT, ...x })] }); }),
       ]), aire()];

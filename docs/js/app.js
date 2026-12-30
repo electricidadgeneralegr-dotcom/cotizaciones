@@ -347,6 +347,8 @@ function informe(id) {
 }
 
 // Botones para sacar la cotización en papel membretado
+// Si alguien pide los precios por partida, se recuerda mientras la app esté abierta.
+const conPrecios = new Set();
 function papel(c, v, p) {
   const caja = $('#papel');
   if (!p?.codigo) return;
@@ -361,13 +363,14 @@ function papel(c, v, p) {
   botonesPapel(v.estado === 'aprobada' ? '' : 'Sin aprobar sale marcada como borrador.', empresa => {
     const x = D.uno('versiones', v.id);
     return armar({ codigo: codigoCot(c), version: x, cliente: cliente(p), contacto: p.contacto || D.uno('clientes', p.cliente_id)?.contacto,
-      titulo: c.titulo, partidas: partidas(v.id), firma: D.uno('usuarios', x.firma_id), empresa, parametros: D.uno('listas_precios', x.lista_precios_id)?.parametros });
-  });
+      titulo: c.titulo, partidas: partidas(v.id), firma: D.uno('usuarios', x.firma_id), empresa, parametros: D.uno('listas_precios', x.lista_precios_id)?.parametros, soloTotal: !conPrecios.has(v.id) });
+  }, `<label class="marca-check"><input type="checkbox" id="solo-total"${conPrecios.has(v.id) ? '' : ' checked'}> Solo el total, sin precios por partida</label>`);
+  $('#solo-total').onchange = e => { conPrecios[e.target.checked ? 'delete' : 'add'](v.id); };
 }
-function botonesPapel(nota, armarlo) {
+function botonesPapel(nota, armarlo, opcion = '') {
   const caja = $('#papel');
   const prueba = new File([''], 'x.pdf', { type: 'application/pdf' });
-  caja.innerHTML = `<div class="fila"><button data-d="pdf">PDF</button><button data-d="word">Word</button>
+  caja.innerHTML = `${opcion}<div class="fila"><button data-d="pdf">PDF</button><button data-d="word">Word</button>
     ${navigator.canShare?.({ files: [prueba] }) ? '<button data-d="compartir">Compartir PDF</button>' : ''}</div>
     ${nota ? `<p class="nota">${nota}</p>` : ''}`;
   caja.onclick = async e => {

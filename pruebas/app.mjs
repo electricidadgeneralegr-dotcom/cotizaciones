@@ -67,6 +67,23 @@ sql(`insert into empresa (datos) values ('{"nombre":"Empresa de Prueba","giro":[
 await actualizar(T.p); await T.p.goBack(); await T.p.getByText('Aprobó').waitFor();
 const [baja] = await Promise.all([T.p.waitForEvent('download'), T.p.click('[data-d=pdf]')]);
 if (process.env.FOTOS) await baja.saveAs(`${process.env.FOTOS}/general.pdf`);
+const bajar = async (tipo, final) => { const [x] = await Promise.all([T.p.waitForEvent('download'), T.p.click(`[data-d=${tipo}]`)]);
+  assert.ok(x.suggestedFilename().endsWith(final), x.suggestedFilename()); if (process.env.FOTOS) await x.saveAs(`${process.env.FOTOS}/${x.suggestedFilename()}`); };
+await bajar('word', '-001 v1.docx'); await foto(T.p, '13-solo-total');
+await T.p.uncheck('#solo-total'); await bajar('pdf', '-001 v1 con precios.pdf'); await bajar('word', '-001 v1 con precios.docx');
+// Ningún precio de partida llega al documento del cliente; la cotización guardada los conserva.
+const docs = await T.p.evaluate(async () => {
+  const { armar } = await import('./js/documento.js');
+  const hacer = (soloTotal, iva, cantidad) => armar({ codigo: 'X', cliente: 'C', titulo: 'T', empresa: {}, soloTotal, version: { numero: 1, iva, total: 4202.98, validez_dias: 15, estado: 'aprobada' },
+    partidas: [{ descripcion: 'Obra', cantidad, precio_unitario: 1250.55 }, { descripcion: 'Cable', cantidad: 1, precio_unitario: 333.33 }] }).bloques;
+  return [1, 3].flatMap(k => ['incluido', 'se_suma', 'no_aplica'].map(i => [JSON.stringify(hacer(true, i, k)), JSON.stringify(hacer(false, i, k))]));
+});
+for (const [sin, con] of docs) {
+  assert.deepEqual(sin.match(/Q [\d,.]+\d/g), ['Q 4,202.98']); assert.ok(sin.includes('Obra') && sin.includes('Cable'));
+  assert.ok(con.includes('Q 1,250.55') && con.includes('Q 333.33'));
+}
+assert.equal(sql("select string_agg(precio_unitario::float::text, ' ' order by orden) from partidas"), '1300 0.335');
+paso('al cliente sale solo el total; con un toque salen los precios por partida');
 assert.equal(await T.p.locator('[data-estado]').count(), 0);
 sql(`update versiones set contenido = contenido || '{"documentos":{"version":1,"pdf":"abc-1_","word":"def"}}' where numero=1`);
 const deDrive = T.p.locator('#papel a');
